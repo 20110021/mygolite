@@ -30,9 +30,7 @@ var rpmArch = map[string]string{"amd64": "x86_64", "arm64": "aarch64", "386": "i
 // Shared-library SONAMEs receive the architecture suffix in rpmDepends.
 var rpmPackages = map[string][]string{
 	"libgtk-4-1":                 {"libgtk-4.so.1", rpmGTK},
-	"libwebkitgtk-6.0-4":         {"libwebkitgtk-6.0.so.4"},
 	"libgtk-3-0":                 {"libgtk-3.so.0"},
-	"libwebkit2gtk-4.1-0":        {"libwebkit2gtk-4.1.so.0"},
 	"libayatana-appindicator3-1": {"libayatana-appindicator3.so.1"},
 	"libnotify4":                 {"libnotify.so.4"},
 	"libsecret-1-0":              {"libsecret-1.so.0"},
@@ -75,7 +73,7 @@ func rpmSuffix(goarch string) string {
 	return ""
 }
 
-// rpmDepends returns the RPM requirements of the app: GTK and WebKitGTK by
+// rpmDepends returns the RPM requirements of the app: GTK by
 // their shared library SONAMEs, which carry the "()(64bit)" marker on 64-bit
 // architectures, GTK's at version 4.14 or later (rpmGTK), followed by l.Depends.RPM as written, or when
 // l.Depends.legacy is true (linux.depends is a list of Debian packages), the
@@ -86,9 +84,6 @@ func (l *Linux) rpmDepends(goarch string) (depends, unknown []string) {
 
 	if !l.Depends.legacy {
 		depends = []string{"libgtk-4.so.1" + suffix, rpmGTK}
-		if l.webView() {
-			depends = append(depends, "libwebkitgtk-6.0.so.4"+suffix)
-		}
 		return append(depends, l.Depends.RPM...), nil
 	}
 

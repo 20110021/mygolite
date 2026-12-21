@@ -23,8 +23,7 @@ import (
 // It installs nothing on a system whose GTK 4 is older than 4.14, the
 // first MyGo runs on, or that has GTK 3 and no GTK 4, where the app would
 // not open, and says which GTK is there and what to do.
-// It warns when WebKitGTK is missing, with the command that installs it,
-// unless the app shows no web page (linux.webview false). It installs the
+// It installs the
 // archive it is given, else the one of its version next to it, else, with
 // updates, the latest version, which the manifest of the machine's target
 // names, after checking its size and its Ed25519 signature against
@@ -74,11 +73,7 @@ func installScript(c *Config) string {
 		"API":        "",
 		"TagPrefix":  "",
 		"PublicKey":  "",
-		"WebKit":     "",
 		"Updates":    "",
-	}
-	if c.Linux.webView() {
-		data["WebKit"] = "yes"
 	}
 	switch u := c.Updates; {
 	case u != nil && u.tagged():
@@ -361,12 +356,6 @@ linux() {
 	else
 		echo "Installed $app_name: open it from the applications menu"
 	fi
-{{- if .WebKit}}
-	if ! has_webkit; then
-		echo "$app_name needs WebKitGTK, which is not installed. Install it with:" >&2
-		echo "  $(webkit_install_command)" >&2
-	fi
-{{- end}}
 }
 {{- if .Updates}}
 
@@ -715,39 +704,6 @@ check_gtk() {
 		fail "$app_name needs GTK 4.14 or later, and this system has GTK 4.$minor.$micro: upgrade the system to one with GTK 4.14 or later (such as Ubuntu 24.04, Debian 13 or Fedora 40), then run this again"
 	done
 	return 0
-}
-
-# has_webkit fails when the system's library cache has no WebKitGTK 6.0,
-# which the app loads to show web pages, with GTK 4, which it depends on. It succeeds when it cannot tell, as without ldconfig (NixOS) or a
-# cache (musl).
-has_webkit() {
-	for ldconfig in "$(command -v ldconfig || true)" /sbin/ldconfig /usr/sbin/ldconfig; do
-		[ -n "$ldconfig" ] && [ -x "$ldconfig" ] || continue
-		"$ldconfig" -p >"$work/libs" 2>/dev/null || return 0
-		grep -qF libc.so.6 "$work/libs" || return 0
-		grep -qF libwebkitgtk-6.0.so.4 "$work/libs"
-		return
-	done
-	return 0
-}
-
-webkit_install_command() {
-	distro=
-	for file in /etc/os-release /usr/lib/os-release; do
-		if [ -f "$file" ]; then
-			distro="$(. "$file" && echo "${ID:-} ${ID_LIKE:-}")" || true
-			break
-		fi
-	done
-	for id in $distro; do
-		case "$id" in
-		debian | ubuntu) echo "sudo apt install libwebkitgtk-6.0-4" && return ;;
-		fedora) echo "sudo dnf install webkitgtk6.0" && return ;;
-		arch) echo "sudo pacman -S webkitgtk-6.0" && return ;;
-		opensuse* | suse) echo "sudo zypper install libwebkitgtk-6_0-4" && return ;;
-		esac
-	done
-	echo "the package manager of your system (the library is libwebkitgtk-6.0.so.4)"
 }
 
 uninstall() {

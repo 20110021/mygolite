@@ -1,6 +1,5 @@
 // Command mygo is the MyGo development tool: it scaffolds projects,
-// generates the typed TypeScript client for bound Go services, runs apps in
-// development and builds packaged production apps.
+// runs development builds and packages production apps.
 package main
 
 import (
@@ -24,8 +23,7 @@ Commands:
 	init [dir]           create a new project (native UI in Go)
 	vet [dir]            run Go vet and check the native UI
 	migrate-ui [dir]     rewrite native UI of before 1.0 toward 1.0 (-write to apply)
-	generate             write the typed TypeScript client for bound Go services,
-	                     and the accessors of the app's catalogs of messages
+	generate             generate native modules and Go catalogs
 	i18n check [dir]     check the app's catalogs of messages
 	dev                  run a development build with live reload
 	build                build production apps (a .app and a .dmg on macOS)

@@ -34,52 +34,15 @@ func TestI18nConfig(t *testing.T) {
 		}
 	}
 	writeFiles(t, dir, map[string]string{jsonConfig: `{}`})
-	if c, err := loadConfig(dir); err != nil || c.I18n != nil || i18nModule(c) != "" {
+	if c, err := loadConfig(dir); err != nil || c.I18n != nil {
 		t.Errorf("without i18n: %+v, %v", c, err)
-	}
-}
-
-func TestI18nModule(t *testing.T) {
-	tests := []struct {
-		name   string
-		config string
-		files  map[string]string
-		want   string // relative to the project, "" for no module
-	}{
-		{"without a frontend", `{"i18n": {}}`, nil, ""},
-		{"a workspace root", `{"i18n": {}}`, map[string]string{"package.json": `{"private": true, "workspaces": ["website"]}`}, ""},
-		{"a Yarn workspace root", `{"i18n": {}}`, map[string]string{"package.json": `{"workspaces": {"packages": ["site"]}}`}, ""},
-		{"the app's own package.json", `{"i18n": {}}`, map[string]string{"package.json": `{"name": "app", "dependencies": {"mygo-runtime": "^1"}}`}, "src/locales.ts"},
-		{"a package.json of native UI", `{"i18n": {}}`, map[string]string{"package.json": `{"name": "app", "devDependencies": {"mygo-cli": "^1"}}`}, ""},
-		{"a frontend directory", `{"i18n": {}}`, map[string]string{"frontend/package.json": `{"dependencies": {"mygo-runtime": "^1"}}`}, "frontend/src/locales.ts"},
-		{"the frontend options", `{"i18n": {}, "frontendDist": "dist"}`, nil, "locales.ts"},
-		{"an explicit bindings path", `{"bindings": "web/api.ts", "i18n": {}}`, nil, "web/locales.ts"},
-		{"explicit bindings at a workspace root", `{"bindings": "web/api.ts", "i18n": {}}`, map[string]string{"package.json": `{"workspaces": ["website"]}`}, "web/locales.ts"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeFiles(t, dir, map[string]string{jsonConfig: tc.config, "locales/en.json": `{}`})
-			writeFiles(t, dir, tc.files)
-			c, err := loadConfig(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := ""
-			if tc.want != "" {
-				want = filepath.Join(dir, filepath.FromSlash(tc.want))
-			}
-			if got := i18nModule(c); got != want {
-				t.Errorf("i18nModule = %q, want %q", got, want)
-			}
-		})
 	}
 }
 
 func TestWriteI18n(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
-		jsonConfig:            `{"i18n": {"dir": "app/strings", "source": "en"}, "bindings": "web/src/mygo.ts"}`,
+		jsonConfig:            `{"i18n": {"dir": "app/strings", "source": "en"}}`,
 		"app/strings/en.json": `{"hello": "Hello, {name}!", "files": "{n, plural, one {# file} other {# files}}", "mygo.undo": "Revert"}`,
 		"app/strings/de.json": `{"hello": "Hallo, {name}!", "mygo.undo": "Rückgängig"}`,
 		"app/strings/doc.go":  "// Package strs holds the app's messages.\npackage strs\n",
@@ -88,16 +51,13 @@ func TestWriteI18n(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := i18nModule(c), filepath.Join(dir, "web", "src", "strings.ts"); got != want {
-		t.Errorf("i18nModule = %s, want %s", got, want)
-	}
 	out, err := writeI18n(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	goFile := filepath.Join("app", "strings", i18ngen.GoFile)
 	// Written paths are as the CLI shows them, with slashes.
-	if want := []string{filepath.ToSlash(goFile), "web/src/strings.ts"}; !slices.Equal(out.written, want) {
+	if want := []string{filepath.ToSlash(goFile)}; !slices.Equal(out.written, want) {
 		t.Errorf("wrote %v, want %v", out.written, want)
 	}
 	if len(out.warnings) != 1 || !strings.Contains(out.warnings[0].String(), "1 of 2 messages missing") {
@@ -108,10 +68,6 @@ func TestWriteI18n(t *testing.T) {
 		if !bytes.Contains(src, []byte(want)) {
 			t.Errorf("the accessors lack %q", want)
 		}
-	}
-	ts, _ := os.ReadFile(filepath.Join(dir, "web", "src", "strings.ts"))
-	if !bytes.Contains(ts, []byte(`hello(name: string): string;`)) || bytes.Contains(ts, []byte("mygo.undo")) {
-		t.Errorf("the TypeScript module:\n%s", ts)
 	}
 	// Unchanged catalogs write nothing.
 	if out, err := writeI18n(c); err != nil || len(out.written) != 0 {
@@ -145,9 +101,9 @@ func TestWriteI18n(t *testing.T) {
 
 func TestI18nCheckGenerated(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "app with spaces")
-	goFile, tsFile := "app/strings/"+i18ngen.GoFile, "web/strings.ts"
+	goFile := "app/strings/" + i18ngen.GoFile
 	writeFiles(t, dir, map[string]string{
-		jsonConfig:            `{"i18n": {"dir": "app/strings"}, "bindings": "web/api.ts"}`,
+		jsonConfig:            `{"i18n": {"dir": "app/strings"}}`,
 		"app/strings/en.json": `{"hello": "Hello!"}`,
 		"app/strings/de.json": `{"hello": "Hallo!"}`,
 	})
@@ -176,7 +132,7 @@ func TestI18nCheckGenerated(t *testing.T) {
 	if err := runI18n([]string{"check", dir}); err != nil {
 		t.Fatal(err)
 	}
-	check(goFile+" is missing", tsFile+" is missing")
+	check(goFile + " is missing")
 	for _, path := range []string{goFile, "web"} {
 		if _, err := os.Stat(filepath.Join(dir, path)); !os.IsNotExist(err) {
 			t.Fatalf("the check should leave %s missing, stat returned %v", path, err)
@@ -191,23 +147,18 @@ func TestI18nCheckGenerated(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
-	crlf := bytes.ReplaceAll(read(tsFile), []byte("\n"), []byte("\r\n"))
-	writeFiles(t, dir, map[string]string{tsFile: string(crlf)})
+	crlf := bytes.ReplaceAll(read(goFile), []byte("\n"), []byte("\r\n"))
+	writeFiles(t, dir, map[string]string{goFile: string(crlf)})
 	check()
-	if got := read(tsFile); !bytes.Equal(got, crlf) {
-		t.Errorf("checking rewrote %s", tsFile)
+	if got := read(goFile); !bytes.Equal(got, crlf) {
+		t.Errorf("checking rewrote %s", goFile)
 	}
 
-	// Go embeds the JSON at build time. A translation edit only changes
-	// the generated TypeScript module, which includes the messages.
 	writeFiles(t, dir, map[string]string{"app/strings/de.json": `{"hello": "Guten Tag!"}`})
-	check(tsFile + " is out of date")
-	if err := os.Remove(filepath.Join(dir, tsFile)); err != nil {
-		t.Fatal(err)
-	}
+	check()
 	staleGo := read(goFile)
 	writeFiles(t, dir, map[string]string{"app/strings/en.json": `{"hello": "Hello!", "save": "Save"}`})
-	check(goFile+" is out of date", tsFile+" is missing")
+	check(goFile + " is out of date")
 	if got := read(goFile); !bytes.Equal(got, staleGo) {
 		t.Errorf("checking rewrote %s", goFile)
 	}
@@ -289,10 +240,6 @@ func TestDevLocale(t *testing.T) {
 	}
 	if _, err := devLocale("C"); err == nil {
 		t.Error("devLocale(C)")
-	}
-	page := webPage(&Config{Name: "Demo"}, "app.wasm", "", true, "ar-XB")
-	if !strings.Contains(page, `go.env = { MYGO_ENV: "development", MYGO_LOCALE: "ar-XB" }`) {
-		t.Errorf("the dev page does not pass the locale:\n%s", page)
 	}
 }
 

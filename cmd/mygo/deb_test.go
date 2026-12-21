@@ -117,7 +117,6 @@ func TestDebCommand(t *testing.T) {
 // archive.
 func TestLinuxPackagePermissions(t *testing.T) {
 	c := &Config{root: t.TempDir(), Name: "My App", Version: "1.0.0"}
-	c.Linux.WebView = new(false)
 	stage := t.TempDir()
 	for _, name := range []string{"my-app", "config.yaml"} {
 		p := filepath.Join(stage, name)
@@ -203,40 +202,6 @@ func TestLinuxPackagePermissions(t *testing.T) {
 	}
 	if archiveModes["config.yaml"] != 0o644 {
 		t.Errorf("archive resource mode = %o, want 644", archiveModes["config.yaml"])
-	}
-}
-
-// An app that shows no web page depends on GTK alone, and install.sh does
-// not ask for WebKitGTK (#551).
-func TestLinuxWebView(t *testing.T) {
-	for _, webview := range []*bool{nil, new(true), new(false)} {
-		c := &Config{root: t.TempDir(), Name: "My App", Version: "1.0.0"}
-		c.Linux.WebView = webview
-		c.Linux.Depends.Deb = []string{"libsecret-1-0"}
-		stage := t.TempDir()
-		if err := os.WriteFile(filepath.Join(stage, "my-app"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		deb, err := writeDeb(c, stage, "my-app", "amd64", []string{"my-app"}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := "\nDepends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4, libsecret-1-0\n"
-		asks := true
-		if webview != nil && !*webview {
-			want = "\nDepends: libgtk-4-1 (>= 4.14), libsecret-1-0\n"
-			asks = false
-		}
-		if control := debMember(t, deb, "control.tar.gz")["control"]; !strings.Contains(control, want) {
-			t.Errorf("webview %v: control:\n%s", c.Linux.webView(), control)
-		} else if strings.Contains(control, "\nRecommends:") {
-			// The app depends on the keyring already, which is not
-			// recommended too.
-			t.Errorf("webview %v: control:\n%s", c.Linux.webView(), control)
-		}
-		if got := strings.Contains(installScript(c), "if ! has_webkit; then"); got != asks {
-			t.Errorf("webview %v: install.sh checks for WebKitGTK: %v", c.Linux.webView(), got)
-		}
 	}
 }
 

@@ -63,15 +63,14 @@ func TestArchPkgname(t *testing.T) {
 func TestArchDepends(t *testing.T) {
 	t.Run("legacy", func(t *testing.T) {
 		for _, tc := range []struct {
-			webview           *bool
 			deb               []string
 			want, wantUnknown []string
 		}{
-			{nil, nil, []string{"gtk4>=1:4.14", "webkitgtk-6.0"}, nil},
-			{new(false), nil, []string{"gtk4>=1:4.14"}, nil},
-			{new(false), []string{"libnotify4", "libasound2t64 (>= 1.2)", "libfoo1 | libsecret-1-0:any", "libgtk-4-1", "libfoo2"}, []string{"gtk4>=1:4.14", "libnotify", "alsa-lib", "libsecret"}, []string{"libfoo2"}},
+			{nil, []string{"gtk4>=1:4.14"}, nil},
+			{nil, []string{"gtk4>=1:4.14"}, nil},
+			{[]string{"libnotify4", "libasound2t64 (>= 1.2)", "libfoo1 | libsecret-1-0:any", "libgtk-4-1", "libfoo2"}, []string{"gtk4>=1:4.14", "libnotify", "alsa-lib", "libsecret"}, []string{"libfoo2"}},
 		} {
-			l := Linux{WebView: tc.webview, Depends: linuxDepends{Deb: tc.deb, legacy: true}}
+			l := Linux{Depends: linuxDepends{Deb: tc.deb, legacy: true}}
 			got, unknown := l.archDepends()
 			if !slices.Equal(got, tc.want) || !slices.Equal(unknown, tc.wantUnknown) {
 				t.Errorf("Debian %q: got %q, %q; want %q, %q", l.debDepends(), got, unknown, tc.want, tc.wantUnknown)
@@ -81,16 +80,15 @@ func TestArchDepends(t *testing.T) {
 
 	t.Run("object", func(t *testing.T) {
 		for _, tc := range []struct {
-			webview *bool
-			arch    []string
-			want    []string
+			arch []string
+			want []string
 		}{
-			{nil, nil, []string{"gtk4>=1:4.14", "webkitgtk-6.0"}},
-			{new(false), nil, []string{"gtk4>=1:4.14"}},
-			{nil, []string{"libnotify", "curl"}, []string{"gtk4>=1:4.14", "webkitgtk-6.0", "libnotify", "curl"}},
-			{new(false), []string{"custom-pkg"}, []string{"gtk4>=1:4.14", "custom-pkg"}},
+			{nil, []string{"gtk4>=1:4.14"}},
+			{nil, []string{"gtk4>=1:4.14"}},
+			{[]string{"libnotify", "curl"}, []string{"gtk4>=1:4.14", "libnotify", "curl"}},
+			{[]string{"custom-pkg"}, []string{"gtk4>=1:4.14", "custom-pkg"}},
 		} {
-			l := Linux{WebView: tc.webview, Depends: linuxDepends{Arch: tc.arch, legacy: false}}
+			l := Linux{Depends: linuxDepends{Arch: tc.arch, legacy: false}}
 			got, unknown := l.archDepends()
 			if !slices.Equal(got, tc.want) || len(unknown) != 0 {
 				t.Errorf("arch %v: got %q, unknown %q; want %q", tc.arch, got, unknown, tc.want)
@@ -228,7 +226,7 @@ func TestPKGBUILD(t *testing.T) {
 	fields := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	want := []string{
 		"note-pad", "1.2.0beta.1", "1", "Take $notes `now` & 'then'", "https://example.com/note-pad",
-		"x86_64", "MIT", "gtk4>=1:4.14 webkitgtk-6.0 libnotify", "!strip !debug",
+		"x86_64", "MIT", "gtk4>=1:4.14 libnotify", "!strip !debug",
 		"note-pad-1.2.0-beta.1-linux-amd64.tar.gz note-pad-256x256.png note-pad-512x512.png",
 	}
 	if len(fields) != len(want)+1 || !slices.Equal(fields[:len(want)], want) {

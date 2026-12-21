@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/internal/nsis"
-	"github.com/egoist/mygo/internal/webview2"
 )
 
 type doctorStatus string
@@ -107,18 +106,13 @@ func probeDoctor(emit func(doctorCheck)) {
 
 	goOut, err := exec.Command("go", "version").Output()
 	check("go", err == nil, strings.TrimSpace(string(goOut)))
-	if bunOut, err := exec.Command("bun", "--version").Output(); err == nil {
-		check("bun", true, strings.TrimSpace(string(bunOut)))
-	} else {
-		skip("bun", "not found (optional, used by the frontend template: https://bun.sh)")
-	}
 
 	switch runtime.GOOS {
 	case "darwin":
 		out, err := exec.Command("sw_vers", "-productVersion").Output()
 		v := strings.TrimSpace(string(out))
 		major, _ := strconv.Atoi(strings.Split(v, ".")[0])
-		check("macOS", err == nil && major >= 12, v+" (WKWebView; macOS 12 or later is required)")
+		check("macOS", err == nil && major >= 12, v+" (macOS 12 or later is required)")
 	case "linux":
 		libs := func(pattern string) string {
 			out, _ := exec.Command("sh", "-c", "ldconfig -p 2>/dev/null | grep -o '"+pattern+"' | sort -u").Output()
@@ -133,22 +127,7 @@ func probeDoctor(emit func(doctorCheck)) {
 		} else {
 			skip("vulkan", "not found (optional: native UI draws on the CPU without it; install libvulkan1 and mesa-vulkan-drivers)")
 		}
-		// Only web pages need WebKitGTK: not the project in the current
-		// directory when it says it shows none.
-		if c, err := loadConfig("."); err == nil && !c.Linux.webView() {
-			skip("webkit", "not needed (linux.webview is false)")
-			break
-		}
-		webkit := libs(`libwebkitgtk-6\.0\.so\.4`)
-		check("webkit", webkit != "", or(webkit, "WebKitGTK 6.0 not found: install libwebkitgtk-6.0-4 (Debian/Ubuntu), webkitgtk6.0 (Fedora) or webkitgtk-6.0 (Arch Linux)"))
-	case "windows":
-		// The runtime a window showing a web page gets, not the install
-		// EdgeUpdate registers, which outlives its files.
-		dir, _, err := webview2.Find()
-		if err != nil {
-			dir = err.Error()
-		}
-		check("webview2", err == nil, dir)
+	case "windows": // No additional runtime is required.
 	default:
 		check(runtime.GOOS, false, "no MyGo backend for this platform yet")
 	}

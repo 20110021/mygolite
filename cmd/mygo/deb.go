@@ -30,15 +30,10 @@ type Linux struct {
 	Comment string `json:"comment"`
 	// Categories of the desktop entry (default Utility).
 	Categories []string `json:"categories"`
-	// Depends lists packages the app needs besides GTK and WebKitGTK, by
+	// Depends lists packages the app needs besides GTK, by
 	// package format or as a list of Debian packages mapped to Arch Linux
 	// and RPM where known.
 	Depends linuxDepends `json:"depends"`
-	// WebView false says that the app shows no web page, in a window or a
-	// ui.WebView, as an app of native UI: its packages depend on GTK
-	// alone, and install.sh does not ask for WebKitGTK, which the app then
-	// never loads (default true).
-	WebView *bool `json:"webview"`
 	// Command is the name of a command that runs the app, or a list of
 	// names, as ["my-app", "ma"], which adds a short one: a link in
 	// /usr/bin from the Debian and RPM packages and the PKGBUILD, and in
@@ -118,10 +113,6 @@ func (d *linuxDepends) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// webView reports whether the app may show web pages, which need
-// WebKitGTK.
-func (l *Linux) webView() bool { return l.WebView == nil || *l.WebView }
-
 // GTK 4.14 is the earliest GTK MyGo runs on (internal/linux): its package
 // as each packaging names it, with that version. Arch Linux's gtk4 has an
 // epoch, and an RPM depends on Fedora's gtk4 or openSUSE's libgtk-4-1, as
@@ -133,12 +124,9 @@ const (
 )
 
 // debDepends returns the Debian packages the app depends on: GTK 4.14 or
-// later, WebKitGTK 6.0 when it shows web pages, and linux.depends.
+// later, and linux.depends.
 func (l *Linux) debDepends() []string {
 	depends := []string{debGTK}
-	if l.webView() {
-		depends = append(depends, "libwebkitgtk-6.0-4")
-	}
 	return append(depends, l.Depends.Deb...)
 }
 

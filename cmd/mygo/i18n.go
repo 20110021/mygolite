@@ -32,7 +32,7 @@ Errors exit with status 1; warnings do not.
 		return fmt.Errorf("mygo i18n: unknown subcommand; want check")
 	}
 	flags := newFlags("i18n check", "[-generated] [dir]", "Checks the catalogs of the app's messages (i18n in mygo.json).")
-	generated := flags.Bool("generated", false, "check that the generated Go and TypeScript catalog files are up to date")
+	generated := flags.Bool("generated", false, "check that the generated Go catalog files are up to date")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -102,16 +102,6 @@ func loadCatalogs(c *Config) (*i18ngen.Catalog, i18ngen.Diagnostics, error) {
 	})
 }
 
-// i18nModule returns where the TypeScript module of the catalogs goes:
-// next to the client, named after the catalogs' directory, as
-// src/locales.ts, or "" for an app without a frontend.
-func i18nModule(c *Config) string {
-	if c.I18n == nil || c.Bindings == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(c.path(c.Bindings)), filepath.Base(c.path(c.I18n.Dir))+".ts")
-}
-
 // i18nOutput is what writeI18n did.
 type i18nOutput struct {
 	written  []string            // the files it wrote, relative to the root
@@ -120,7 +110,7 @@ type i18nOutput struct {
 }
 
 // writeI18n checks the catalogs of the app and writes their accessors,
-// the Go functions in the catalogs' directory and the TypeScript module,
+// the Go functions in the catalogs' directory,
 // where they changed. Errors of the catalogs fail it.
 func writeI18n(c *Config) (*i18nOutput, error) {
 	out := &i18nOutput{}
@@ -166,13 +156,6 @@ func renderI18nFiles(c *Config, cat *i18ngen.Catalog) (map[string][]byte, error)
 		return nil, err
 	}
 	files := map[string][]byte{filepath.Join(dir, i18ngen.GoFile): src}
-	if mod := i18nModule(c); mod != "" {
-		ts, err := i18ngen.TS(cat)
-		if err != nil {
-			return nil, err
-		}
-		files[mod] = ts
-	}
 	return files, nil
 }
 

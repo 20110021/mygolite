@@ -228,7 +228,6 @@ func TestInstallScript(t *testing.T) {
 	t.Setenv("PATH", path)
 	installed("1.0.0")
 
-	// It warns when the library cache has no WebKitGTK, and only then.
 	libc := "\tlibc.so.6 (libc6,x86-64, OS ABI: Linux 3.2.0) => /lib/x86_64-linux-gnu/libc.so.6\n"
 	// gtk is the cache's line for a GTK 4 of version, its library linked
 	// as the distributions link it and named as GTK's build names it:
@@ -246,22 +245,6 @@ func TestInstallScript(t *testing.T) {
 		os.MkdirAll(filepath.Dir(link), 0o755)
 		os.Symlink(filepath.Join(libDir, file), link)
 		return "\tlibgtk-4.so.1 (libc6,x86-64) => " + link + "\n"
-	}
-	for _, cache := range []struct {
-		libs  string
-		warns bool
-	}{
-		{libs: "", warns: false}, // no cache
-		{libs: "0 libs found in cache `/etc/ld.so.cache'\n", warns: false},
-		{libs: libc + gtk(14, 2) + "\tlibwebkitgtk-6.0.so.4 (libc6,x86-64) => /lib/x86_64-linux-gnu/libwebkitgtk-6.0.so.4\n", warns: false},
-		{libs: libc + gtk(14, 2) + "\tlibwebkit2gtk-4.1.so.0 (libc6,x86-64) => /lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0\n", warns: true},
-		{libs: libc + gtk(14, 2), warns: true},
-	} {
-		t.Setenv("LD_CACHE", cache.libs)
-		out := run(alone, filepath.Join(local, "my-app-1.0.0-linux-amd64.tar.gz"))
-		if warns := strings.Contains(out, "My App needs WebKitGTK, which is not installed. Install it with:\n  "); warns != cache.warns {
-			t.Errorf("with the library cache\n%s\ninstall.sh printed:\n%s", cache.libs, out)
-		}
 	}
 	t.Setenv("LD_CACHE", "")
 	installed("1.0.0")
@@ -303,14 +286,6 @@ func TestInstallScript(t *testing.T) {
 	// The GTK it asks for is the one the app checks for when it starts.
 	if ffi, _ := os.ReadFile(filepath.Join("..", "..", "internal", "linux", "ffi.go")); !strings.Contains(string(ffi), "gtkMinor < 14 {") {
 		t.Error("install.sh asks for another GTK than the app needs")
-	}
-	// The libraries it looks for are those the app loads.
-	ffi, err := os.ReadFile(filepath.Join("..", "..", "internal", "linux", "ffi.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(ffi), `open("libwebkitgtk-6.0.so.4")`) {
-		t.Error("install.sh looks for other WebKitGTK libraries than the app loads")
 	}
 
 	// Uninstalling removes what install.sh and the app made, and only that:

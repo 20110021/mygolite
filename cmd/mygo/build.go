@@ -23,13 +23,11 @@ type buildOptions struct {
 	maxSize       int64             // the most bytes a compiled program may have (-max-size), 0 for no limit
 	pkg           string            // directory of the main package
 	work          string            // for generated files
-	overlay       map[string]string // go build -overlay entries (the frontend)
+	overlay       map[string]string // go build -overlay entries (catalogs)
 }
 
 func runBuild(args []string) error {
-	flags := newFlags("build", "[flags] [dir]", `Builds a production app for each platform. It runs buildCommand from
-mygo.json, then compiles the app with the frontendDist files embedded, served
-at mygo://localhost/. macOS gets a signed .app bundle and a
+	flags := newFlags("build", "[flags] [dir]", `Builds a production app for each platform. macOS gets a signed .app bundle and a
 "<slug>-<version>-<arch>.dmg" disk image (slug in mygo.json, by default
 the name in lower case), without the arch for darwin/universal, whose
 window invites dragging the app to Applications, and with "pkg" in
@@ -63,13 +61,9 @@ MYGO_UPDATER_PRIVATE_KEY (and those of updates.publicKeys in
 MYGO_UPDATER_PRIVATE_KEY_<ALGORITHM>), each platform also gets a signed update archive,
 delta updates from the last versions published (updates.deltas), and
 update-<platform>.json: publish them where updates point to.
-
-The platform web (or js/wasm) builds an app of native UI for browsers into
-<out>/web: index.html, which loads the app, Go's wasm_exec.js and the app's
-WebAssembly, named by its content: a static site, to serve from anywhere.`)
-	platforms := flags.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "comma separated GOOS/GOARCH targets, e.g. darwin/universal,linux/amd64,windows/amd64, or web for browsers")
+`)
+	platforms := flags.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "comma separated GOOS/GOARCH targets, e.g. darwin/universal,linux/amd64,windows/amd64")
 	debug := flags.Bool("debug", false, "keep development features such as the inspector")
-	skipBuildCommand := flags.Bool("skip-build-command", false, "do not run buildCommand")
 	skipDMG := flags.Bool("skip-dmg", false, "do not create a disk image for macOS")
 	skipNotarize := flags.Bool("skip-notarize", false, "do not notarize even when macos.notarize is set")
 	skipInstaller := flags.Bool("skip-installer", false, "do not create the Windows installer (<slug>-setup-<version>-<arch>.exe), nor download NSIS for it")
@@ -123,24 +117,12 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 
 	con.startBanner("build")
 	started := time.Now()
-	// The accessors of the catalogs come first, which the app calls, then
-	// the TypeScript client: the frontend build type-checks and bundles
-	// them.
 	if err := generateI18n(c); err != nil {
 		return err
 	}
 	if c.I18n != nil {
 		if dirs := compiledDirs(c); dirs != nil {
 			checkCatalogImported(c, dirs)
-		}
-	}
-	if err := writeClient(context.Background(), c, false); err != nil {
-		return err
-	}
-	if c.BuildCommand != "" && !*skipBuildCommand {
-		t := con.start("Building the frontend")
-		if err := t.end(run(t, "web", c.root, c.BuildCommand), "Built the frontend"); err != nil {
-			return err
 		}
 	}
 	work, err := os.MkdirTemp("", "mygo-build-")
@@ -158,9 +140,7 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 			os.Remove(p)
 		}
 	}
-	if opts.overlay, err = frontendFiles(c, opts.pkg, work); err != nil {
-		return err
-	}
+	opts.overlay = make(map[string]string)
 	if !opts.debug {
 		if err := catalogOverlay(c, work, opts.overlay); err != nil {
 			return err
@@ -169,14 +149,6 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 
 	var built []string
 	for _, p := range targets {
-		if isWebPlatform(p) {
-			paths, err := buildWeb(c, opts)
-			built = append(built, paths...)
-			if err != nil {
-				return err
-			}
-			continue
-		}
 		goos, goarch, _ := strings.Cut(p, "/")
 		paths, err := buildPlatform(c, goos, goarch, opts)
 		built = append(built, paths...)
@@ -200,7 +172,7 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	return nil
 }
 
-// buildPlatforms checks the whole list before generation or a frontend build.
+// buildPlatforms checks the whole list before generation.
 // Go checks the architectures; the CLI only packages its supported platforms.
 func buildPlatforms(raw string) ([]string, error) {
 	targets := splitList(raw)
@@ -208,17 +180,14 @@ func buildPlatforms(raw string) ([]string, error) {
 		return nil, fmt.Errorf("-platform requires at least one target")
 	}
 	for _, p := range targets {
-		if isWebPlatform(p) {
-			continue
-		}
 		goos, goarch, ok := strings.Cut(p, "/")
 		if !ok || goos == "" || goarch == "" || strings.Contains(goarch, "/") {
-			return nil, fmt.Errorf("invalid platform %q, want GOOS/GOARCH, web", p)
+			return nil, fmt.Errorf("invalid platform %q, want GOOS/GOARCH", p)
 		}
 		switch goos {
 		case "darwin", "linux", "windows":
 		default:
-			return nil, fmt.Errorf("unsupported build platform %q: use darwin, linux, windows, web", p)
+			return nil, fmt.Errorf("unsupported build platform %q: use darwin, linux, windows", p)
 		}
 	}
 	return targets, nil

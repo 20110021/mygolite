@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -38,50 +36,34 @@ func TestDoctorCommandJSON(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, test := range []struct {
-		name     string
-		webView  bool
-		exitCode int
-		webkit   doctorStatus
-	}{{"webview disabled", false, 0, doctorSkip}, {"missing webkit", true, 1, doctorFail}} {
-		t.Run(test.name, func(t *testing.T) {
-			dir := t.TempDir()
-			config := fmt.Sprintf(`{"name":"Doctor fixture","linux":{"webview":%t}}`, test.webView)
-			if err := os.WriteFile(filepath.Join(dir, jsonConfig), []byte(config), 0o600); err != nil {
-				t.Fatal(err)
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), exe, "doctor", "--json")
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + bin, "HOME=" + home, "LOCALAPPDATA=" + home}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 0 {
+		t.Errorf("exit = %v, want %d, stderr %q", err, 0, stderr.String())
+	}
+	var report doctorReport
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatalf("stdout is not one JSON report: %q (%v)", out, err)
+	}
+	if report.SchemaVersion != 1 || report.Platform != "linux" || report.Arch != runtime.GOARCH || !report.OK {
+		t.Errorf("unexpected report metadata: %s", out)
+	}
+	want := map[string]doctorStatus{"go": doctorPass, "gtk": doctorPass, "vulkan": doctorSkip}
+	for _, check := range report.Checks {
+		if status, ok := want[check.Name]; ok {
+			if check.Status != status {
+				t.Errorf("%s status = %q, want %q", check.Name, check.Status, status)
 			}
-			cmd := exec.CommandContext(t.Context(), exe, "doctor", "--json")
-			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + bin, "HOME=" + home, "LOCALAPPDATA=" + home}
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
-			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != test.exitCode {
-				t.Errorf("exit = %v, want %d, stderr %q", err, test.exitCode, stderr.String())
-			}
-			if test.exitCode != 0 && !strings.Contains(stderr.String(), "some checks failed") {
-				t.Errorf("required failure did not reach stderr: %q", stderr.String())
-			}
-			var report doctorReport
-			if err := json.Unmarshal(out, &report); err != nil {
-				t.Fatalf("stdout is not one JSON report: %q (%v)", out, err)
-			}
-			if report.SchemaVersion != 1 || report.Platform != "linux" || report.Arch != runtime.GOARCH || report.OK != (test.exitCode == 0) {
-				t.Errorf("unexpected report metadata: %s", out)
-			}
-			want := map[string]doctorStatus{"go": doctorPass, "gtk": doctorPass, "vulkan": doctorSkip, "webkit": test.webkit, "bun": doctorSkip}
-			for _, check := range report.Checks {
-				if status, ok := want[check.Name]; ok {
-					if check.Status != status {
-						t.Errorf("%s status = %q, want %q", check.Name, check.Status, status)
-					}
-					delete(want, check.Name)
-				}
-			}
-			if len(want) != 0 {
-				t.Errorf("missing checks %v in %s", want, out)
-			}
-		})
+			delete(want, check.Name)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing checks %v in %s", want, out)
 	}
 }
 

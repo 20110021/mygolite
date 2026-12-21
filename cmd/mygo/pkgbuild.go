@@ -22,9 +22,7 @@ var archArch = map[string]string{"amd64": "x86_64", "arm64": "aarch64", "386": "
 // those of Arch Linux, by the Debian name without its "t64" suffix.
 var archPackages = map[string]string{
 	"libgtk-4-1":                 archGTK,
-	"libwebkitgtk-6.0-4":         "webkitgtk-6.0",
 	"libgtk-3-0":                 "gtk3",
-	"libwebkit2gtk-4.1-0":        "webkit2gtk-4.1",
 	"libayatana-appindicator3-1": "libayatana-appindicator",
 	"libnotify4":                 "libnotify",
 	"libsecret-1-0":              "libsecret",
@@ -52,7 +50,7 @@ var archPackages = map[string]string{
 }
 
 // archDepends returns the Arch Linux packages the app depends on: GTK 4.14
-// or later, WebKitGTK 6.0 when it shows web pages, and l.Depends.Arch, or when l.Depends.legacy is true (linux.depends
+// or later, and l.Depends.Arch, or when l.Depends.legacy is true (linux.depends
 // is a list of Debian packages), those of debDepends mapped through
 // archPackages and the Debian packages that have none it knows.
 // A Debian dependency is one package, with its version and architecture
@@ -60,9 +58,6 @@ var archPackages = map[string]string{
 func (l *Linux) archDepends() (depends, unknown []string) {
 	if !l.Depends.legacy {
 		depends = []string{archGTK}
-		if l.webView() {
-			depends = append(depends, "webkitgtk-6.0")
-		}
 		return append(depends, l.Depends.Arch...), nil
 	}
 

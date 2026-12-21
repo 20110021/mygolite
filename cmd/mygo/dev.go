@@ -24,11 +24,7 @@ import (
 )
 
 func runDev(args []string) error {
-	flags := newFlags("dev", "[flags] [dir]", `Develops the app with live reload. It writes the TypeScript client of a
-frontend, runs devCommand from mygo.json (such as a Vite dev server),
-waits for devUrl to answer, then builds a development app, which loads
-devUrl in place of its built frontend, and launches it. Without devUrl,
-the app serves frontendDist from disk. The development app is "<name> Dev" with the
+	flags := newFlags("dev", "[flags] [dir]", `Develops the app with live reload. The development app is "<name> Dev" with the
 identifier "<identifier>.dev", in .mygo/dev: a real bundle on macOS, and
 on Windows an executable with the icon, manifest and version information
 that mygo build embeds.
@@ -42,28 +38,18 @@ build. -sign signs with another identity; -sign - signs ad hoc.
 
 Changes to the Go code, mygo.json, the icon, the
 resources or the catalogs of messages rebuild the app, regenerate the
-TypeScript client and the accessors of the catalogs, and relaunch it. A build that fails to compile keeps the previous one running; the next
-change tries again. Frontend changes are left to the dev server. Quitting the app ends mygo dev.
+accessors of the catalogs, and relaunch it. A build that fails to compile keeps the previous one running; the next
+change tries again. Quitting the app ends mygo dev.
 Each build's windows come back where the previous build's were, unless
 their code asks for another position or size.
 
 On a terminal, type r and Enter to rebuild and restart the app, c to clear
 the console, q to quit, h for help.
-
-With -web, it develops an app of native UI in browsers instead: it builds
-the app for them (GOOS=js GOARCH=wasm), serves it at http://localhost:<port>,
-opens it, and rebuilds it as its code changes, which reloads the page; the
-page shows why a build failed.
-
 With -lang, the app runs in that language, a BCP 47 tag such as de or
 zh-Hant, or a pseudo locale: en-XA (accented and longer text) or ar-XB
 (right to left), which test layouts without translations. It does not
 keep it: the app's own setting is left as it is.`)
-	skipDevCommand := flags.Bool("skip-dev-command", false, "do not run devCommand")
 	sign := flags.String("sign", "", `macOS signing identity for the development app (default: an Apple Development identity, which keeps permissions and Keychain access across builds, else "-", ad hoc)`)
-	web := flags.Bool("web", false, "develop the app in browsers")
-	port := flags.Int("port", 5174, "with -web, the port to serve the app at, or the next free one")
-	openPage := flags.Bool("open", true, "with -web, open the app in the browser")
 	lang := flags.String("lang", "", "run the app in this language (as de, or the pseudo locales en-XA and ar-XB), without keeping it")
 	background := flags.Bool("background", false, "start the app, and again after each rebuild, without bringing it to the front")
 	if err := flags.Parse(args); err != nil {
@@ -77,13 +63,6 @@ keep it: the app's own setting is left as it is.`)
 	if err != nil {
 		return err
 	}
-	if *web {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		con.startBanner("dev")
-		return runWebDev(ctx, c, *port, *openPage, locale)
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	con.startBanner("dev")
@@ -113,92 +92,8 @@ keep it: the app's own setting is left as it is.`)
 		os.Exit(130)
 	}()
 
-	// The accessors of the catalogs and the TypeScript client come first:
-	// the app and the frontend import them.
 	if err := generateI18n(c); err != nil {
 		return err
-	}
-	if err := writeClient(ctx, c, false); err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return err
-	}
-	var starting *task
-	var exited chan error // the dev command's
-	var quitting atomic.Bool
-	if c.DevCommand != "" && !*skipDevCommand {
-		starting = con.start("Starting the dev server")
-		cmd := shellCommand(c.root, c.DevCommand)
-		out, errOut := labeledOutput(cmd, "web")
-		if err := cmd.Start(); err != nil {
-			starting.fail()
-			return err
-		}
-		server.Store(cmd)
-		// Stopping the command makes script runners complain; that is
-		// noise.
-		context.AfterFunc(ctx, func() {
-			quitting.Store(true)
-			out.close()
-			errOut.close()
-		})
-		defer func() {
-			quitting.Store(true)
-			out.close()
-			errOut.close()
-			terminate(cmd)
-		}()
-		exited = make(chan error, 1)
-		go func() {
-			err := waited(cmd.Wait())
-			out.flush()
-			errOut.flush()
-			exited <- err
-		}()
-	}
-	switch {
-	case c.DevURL != "":
-		if starting == nil {
-			starting = con.start("Waiting for the dev server")
-		}
-		starting.set(c.DevURL)
-		wait, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := waitForURL(wait, c.DevURL, exited)
-		cancel()
-		if errors.Is(err, context.Canceled) {
-			starting.stop()
-			return nil
-		}
-		if err := starting.end(err, "Dev server ready at "+cyan(c.DevURL)); err != nil {
-			return err
-		}
-		devURL := c.DevURL
-		s.env = append(s.env, "MYGO_DEV_URL="+devURL)
-	case starting != nil:
-		starting.done("Started " + c.DevCommand)
-	}
-	if exited != nil {
-		// From now on, the dev server exiting is news, unless Ctrl+C,
-		// which it gets too, stopped it.
-		go func() {
-			err := <-exited
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(250 * time.Millisecond):
-			}
-			if !quitting.Load() {
-				msg := "The dev server exited"
-				if err != nil {
-					msg += " (" + err.Error() + ")"
-				}
-				warnf("%s", msg)
-			}
-		}()
-	}
-	if c.DevURL == "" && c.FrontendDist != "" {
-		s.env = append(s.env, "MYGO_FRONTEND_DIST="+c.path(c.FrontendDist))
 	}
 	return s.run(ctx, c)
 }
@@ -691,16 +586,6 @@ func (s *devSession) buildAndLaunch(ctx context.Context, t *task, running [32]by
 		return nil, sum, errUnchanged
 	}
 
-	if c.Bindings != "" {
-		t.set("generating the TypeScript client")
-		changed, err := generateBindings(c, bin)
-		if err != nil {
-			return nil, sum, err
-		}
-		if changed {
-			logf("Wrote %s", cyan(relPathTo(c.root, c.path(c.Bindings))))
-		}
-	}
 	exe := filepath.Join(dir, name)
 	if runtime.GOOS == "darwin" {
 		t.set("signing")

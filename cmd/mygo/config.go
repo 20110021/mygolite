@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -55,33 +53,6 @@ type Config struct {
 	Main string `json:"main"`
 	// Out is where builds are written (default "dist").
 	Out string `json:"out"`
-	// WebBasePath is where the browser app is served, as "/" or "/app/".
-	// Without it the page loads its files by relative URL.
-	WebBasePath string `json:"webBasePath"`
-	// Bindings is the path of the generated TypeScript client (default:
-	// frontend/src/mygo.ts when frontend/package.json depends on
-	// mygo-runtime, src/mygo.ts when package.json at the root does, else
-	// mygo.ts when the configuration has a frontend, and no client for an
-	// app without one, such as an app of native UI).
-	Bindings string `json:"bindings"`
-
-	// DevURL is what the app loads during `mygo dev` in place of its built
-	// frontend, usually the dev server that DevCommand starts, e.g.
-	// "http://localhost:5173". Windows load it with relative URLs such as
-	// "/" (see mygo.WindowOptions.URL).
-	DevURL string `json:"devUrl"`
-	// DevCommand runs in the project directory while `mygo dev` runs, e.g.
-	// "bun run --cwd frontend dev". mygo dev launches the app once DevURL
-	// answers.
-	DevCommand string `json:"devCommand"`
-	// BuildCommand builds the frontend before `mygo build` compiles the
-	// app, e.g. "bun run --cwd frontend build". It runs in the project
-	// directory.
-	BuildCommand string `json:"buildCommand"`
-	// FrontendDist is the directory of the built frontend. `mygo build`
-	// embeds it into the app, which serves it at mygo://localhost/. During
-	// `mygo dev` without DevURL, it is served from disk.
-	FrontendDist string `json:"frontendDist"`
 
 	// Resources lists extra files and directories to ship with the app of
 	// every platform. Each is copied under its base name into the app's
@@ -183,7 +154,7 @@ func (c *Config) mimeType(fa FileAssociation) (string, bool) {
 
 // I18n configures the catalogs of the app's messages: a JSON file per
 // language in Dir, named after its BCP 47 tag ("de.json", "zh-Hant.json"),
-// whose messages `mygo generate` writes typed Go and TypeScript functions
+// whose messages `mygo generate` writes typed Go functions
 // for. The languages the app ships are those of the files.
 type I18n struct {
 	// Dir is the directory of the catalogs (default "locales"), a Go
@@ -490,11 +461,6 @@ func (c *Config) validate() error {
 			return fmt.Errorf("i18n.dir %q is not a directory of the project: the catalogs are a Go package of their own, as locales", c.I18n.Dir)
 		}
 	}
-	if c.DevURL != "" {
-		if u, err := url.Parse(c.DevURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("devUrl %q is not an http(s) URL", c.DevURL)
-		}
-	}
 	return nil
 }
 
@@ -525,9 +491,6 @@ func (c *Config) applyDefaults() {
 	if c.Out == "" {
 		c.Out = "dist"
 	}
-	if c.WebBasePath != "" {
-		c.WebBasePath = strings.TrimSuffix(path.Clean("/"+c.WebBasePath), "/") + "/"
-	}
 	if c.Icon == "" && fileExists(filepath.Join(c.root, resourcesDir, "icon.png")) {
 		c.Icon = filepath.Join(resourcesDir, "icon.png")
 	}
@@ -554,38 +517,6 @@ func (c *Config) applyDefaults() {
 			c.I18n.Source = "en"
 		}
 	}
-	frontendOptions := c.DevURL != "" || c.DevCommand != "" || c.BuildCommand != "" || c.FrontendDist != ""
-	// The client imports mygo-runtime: a package.json without it is not
-	// the app's frontend, as that of an app of native UI that runs the
-	// CLI from npm, or a workspace root that holds the app's website.
-	switch {
-	case c.Bindings != "":
-	case usesRuntime(filepath.Join(c.root, "frontend")):
-		c.Bindings = filepath.Join("frontend", "src", "mygo.ts")
-	case usesRuntime(c.root):
-		c.Bindings = filepath.Join("src", "mygo.ts")
-	case frontendOptions:
-		c.Bindings = "mygo.ts"
-	}
-}
-
-// usesRuntime reports whether the package.json in dir depends on
-// mygo-runtime.
-func usesRuntime(dir string) bool {
-	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
-	if err != nil {
-		return false
-	}
-	var pkg struct {
-		Dependencies    map[string]json.RawMessage `json:"dependencies"`
-		DevDependencies map[string]json.RawMessage `json:"devDependencies"`
-	}
-	if json.Unmarshal(data, &pkg) != nil {
-		return false
-	}
-	_, dep := pkg.Dependencies["mygo-runtime"]
-	_, dev := pkg.DevDependencies["mygo-runtime"]
-	return dep || dev
 }
 
 // packageAuthor returns the author in the package.json of root, which npm

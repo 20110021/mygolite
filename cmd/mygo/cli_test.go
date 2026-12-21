@@ -17,10 +17,7 @@ import (
 
 func TestConfigDefaults(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "My App")
-	if err := os.MkdirAll(filepath.Join(dir, "frontend"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "frontend", "package.json"), []byte(`{"dependencies": {"mygo-runtime": "^1"}}`), 0o644); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	c, err := loadConfig(dir)
@@ -30,47 +27,19 @@ func TestConfigDefaults(t *testing.T) {
 	if c.Name != "My App" || c.Identifier != "com.mygo.myapp" || c.Version != "0.1.0" || c.Main != "." {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
-	if c.DevURL != "" || c.DevCommand != "" || c.BuildCommand != "" || c.FrontendDist != "" {
-		t.Errorf("frontend options are opt-in: %+v", c)
-	}
-	if c.Bindings != filepath.Join("frontend", "src", "mygo.ts") {
-		t.Errorf("bindings = %q", c.Bindings)
-	}
-
 	write := func(json string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "mygo.json"), []byte(json), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(`{"name":"Custom","bindings":"web/api.ts","devUrl":"http://localhost:3000","devCommand":"bun run dev","buildCommand":"bun run build","frontendDist":"web/dist"}`)
+	write(`{"name":"Custom"}`)
 	c, err = loadConfig(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Name != "Custom" || c.Bindings != "web/api.ts" || c.DevURL != "http://localhost:3000" || c.DevCommand != "bun run dev" || c.BuildCommand != "bun run build" || c.FrontendDist != "web/dist" {
+	if c.Name != "Custom" {
 		t.Errorf("mygo.json not applied: %+v", c)
-	}
-	write(`{"devUrl":"localhost:3000"}`)
-	if _, err := loadConfig(dir); err == nil || !strings.Contains(err.Error(), "devUrl") {
-		t.Errorf("invalid devUrl accepted: %v", err)
-	}
-
-	// A frontend at the project root, and a package.json that is not one:
-	// it does not depend on mygo-runtime, which the client imports.
-	for _, tc := range []struct{ pkg, want string }{
-		{`{"dependencies": {"mygo-runtime": "^1"}}`, filepath.Join("src", "mygo.ts")},
-		{`{"devDependencies": {"mygo-runtime": "workspace:*"}}`, filepath.Join("src", "mygo.ts")},
-		{`{"devDependencies": {"mygo-cli": "^1"}}`, ""},
-		{`{}`, ""},
-	} {
-		root := t.TempDir()
-		if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(tc.pkg), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if c, err := loadConfig(root); err != nil || c.Bindings != tc.want {
-			t.Errorf("bindings with package.json %s at the root = %q, %v; want %q", tc.pkg, c.Bindings, err, tc.want)
-		}
 	}
 }
 
@@ -189,7 +158,7 @@ func TestNativeTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Name != data.Name || c.Identifier != data.Identifier || c.Out != "build" || c.Bindings != "" || c.DevURL != "" || c.FrontendDist != "" {
+	if c.Name != data.Name || c.Identifier != data.Identifier || c.Out != "build" {
 		t.Errorf("template configuration: %+v", c)
 	}
 

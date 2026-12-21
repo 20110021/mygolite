@@ -24,8 +24,7 @@ import (
 )
 
 // buildInputs is what building the app reads, which is what mygo dev
-// watches: the frontend is the dev server's business, so editing it never
-// rebuilds the app. Resources are copied into the app, so they count.
+// watches, including resources copied into the app.
 type buildInputs struct {
 	sourceDirs []string // directories of compiled packages: their .go and .s files
 	fileDirs   []string // directories of embedded files: all their files
@@ -106,8 +105,7 @@ func listBuildInputs(c *Config) (*buildInputs, error) {
 		in.trees = append(in.trees, c.path(p))
 	}
 	if c.I18n != nil {
-		// The catalogs, which the app embeds once it imports them, and the
-		// TypeScript module is made of; not the accessors written from them.
+		// Watch the catalogs the app embeds, excluding generated accessors.
 		dir := c.path(c.I18n.Dir)
 		in.fileDirs = append(in.fileDirs, dir)
 		in.generated = append(in.generated, filepath.Join(dir, i18ngen.GoFile))
