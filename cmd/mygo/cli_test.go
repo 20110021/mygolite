@@ -6,9 +6,6 @@ import (
 	"debug/pe"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
-	"go/parser"
-	"go/token"
 	"image/png"
 	"os"
 	"os/exec"
@@ -165,123 +162,6 @@ func TestWriteUniversal(t *testing.T) {
 	}
 }
 
-func TestTemplate(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	data := templateData{Name: `The "Demo" App`, Slug: "demo-app", Module: "demo-app", Identifier: "com.example.demoapp",
-		Runtime: "^0.1.0", CLI: "^0.1.0", Mygo: "mygo", ConfigImport: "mygo-cli"}
-	if err := writeTemplate(dir, webTemplate, data); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{"main.go", tsConfig, ".gitignore", "package.json", "vite.config.ts", "index.html", "tsconfig.json", "src/main.ts", "src/style.css"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Errorf("missing %s", f)
-		}
-	}
-	main, _ := os.ReadFile(filepath.Join(dir, "main.go"))
-	if !strings.Contains(string(main), `Title:           "The \"Demo\" App"`) {
-		t.Errorf("name not rendered into main.go:\n%s", main)
-	}
-	if _, err := parser.ParseFile(token.NewFileSet(), "main.go", main, 0); err != nil {
-		t.Errorf("main.go does not parse: %v", err)
-	}
-	if html, _ := os.ReadFile(filepath.Join(dir, "index.html")); !strings.Contains(string(html), "<title>The &#34;Demo&#34; App</title>") {
-		t.Errorf("index.html:\n%s", html)
-	}
-	var pkg struct {
-		Name            string
-		Scripts         map[string]string
-		Dependencies    map[string]string
-		DevDependencies map[string]string
-	}
-	raw, _ := os.ReadFile(filepath.Join(dir, "package.json"))
-	if err := json.Unmarshal(raw, &pkg); err != nil {
-		t.Fatalf("package.json: %v\n%s", err, raw)
-	}
-	if pkg.Name != "demo-app" || pkg.Scripts["dev"] != "mygo dev" || pkg.Dependencies["mygo-runtime"] != "^0.1.0" || pkg.DevDependencies["mygo-cli"] != "^0.1.0" {
-		t.Errorf("package.json: %s", raw)
-	}
-
-	// A project using a checkout of MyGo runs its CLI with go run, and
-	// imports defineConfig from the checkout.
-	local := t.TempDir()
-	cli, _ := filepath.Abs(filepath.Join("..", "..", "packages", "cli", "index.js"))
-	local2 := data
-	local2.CLI, local2.Mygo, local2.ConfigImport = "", "go run github.com/egoist/mygo/cmd/mygo", moduleSpecifier(local, cli)
-	if err := writeTemplate(local, webTemplate, local2); err != nil {
-		t.Fatal(err)
-	}
-	raw, _ = os.ReadFile(filepath.Join(local, "package.json"))
-	pkg.DevDependencies = nil
-	if err := json.Unmarshal(raw, &pkg); err != nil || pkg.DevDependencies["mygo-cli"] != "" || pkg.Scripts["build"] != local2.Mygo+" build" {
-		t.Errorf("package.json of a local checkout (%v): %s", err, raw)
-	}
-
-	if _, err := configRuntime(); err != nil {
-		t.Skipf("reading mygo.config.ts: %v", err)
-	}
-	// In a project, mygo-cli is installed.
-	os.Mkdir(filepath.Join(dir, "node_modules"), 0o755)
-	if err := os.Symlink(filepath.Dir(cli), filepath.Join(dir, "node_modules", "mygo-cli")); err != nil {
-		t.Logf("not reading the project's configuration: %v", err)
-		dir = ""
-	}
-	for _, root := range []string{dir, local} {
-		if root == "" {
-			continue
-		}
-		c, err := loadConfig(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Name != data.Name || c.DevURL != "http://localhost:5173" || c.FrontendDist != "dist" || c.Out != "build" || c.Bindings != "src/mygo.ts" {
-			t.Errorf("template configuration: %+v", c)
-		}
-		// devCommand and buildCommand run scripts of package.json, which
-		// must not run mygo again.
-		for _, cmd := range []string{c.DevCommand, c.BuildCommand} {
-			script, ok := strings.CutPrefix(cmd, "bun run ")
-			if !ok || pkg.Scripts[script] == "" || strings.Contains(pkg.Scripts[script], "mygo") {
-				t.Errorf("%q does not run a frontend script of package.json", cmd)
-			}
-		}
-	}
-}
-
-func TestTemplateSkills(t *testing.T) {
-	for _, tmpl := range []string{webTemplate, nativeTemplate} {
-		t.Run(tmpl, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := writeTemplate(dir, tmpl, templateData{Name: "Demo", Slug: "demo"}); err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"SKILL.md", "agents/openai.yaml"} {
-				path := ".agents/skills/mygo-skills/" + name
-				want, err := templateFS.ReadFile("template/shared/" + path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !bytes.Equal(got, want) {
-					t.Errorf("%s: shared skill content changed during scaffolding", path)
-				}
-			}
-			// Claude Code reads skills from .claude/skills (#3751).
-			want, _ := templateFS.ReadFile("template/shared/.agents/skills/mygo-skills/SKILL.md")
-			got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(claudeSkill)))
-			if err != nil || !bytes.Equal(got, want) {
-				t.Errorf("%s differs from the bundled stub: %q, %v", claudeSkill, got, err)
-			}
-			if _, err := os.Stat(filepath.Join(dir, ".claude/skills/mygo-skills/agents")); !os.IsNotExist(err) {
-				t.Errorf("Codex's agents/openai.yaml is in .claude/skills too (%v)", err)
-			}
-		})
-	}
-}
-
 // TestNativeTemplate writes the template of native UI, which has no
 // frontend, and builds its app and runs its test against this checkout.
 func TestNativeTemplate(t *testing.T) {
@@ -371,31 +251,17 @@ func TestNewProjectNames(t *testing.T) {
 	}
 }
 
-// TestLocalCheckoutModule makes a web project of a checkout of MyGo, whose
-// scripts run the CLI from the module: go mod tidy keeps what the CLI needs
-// in go.sum only for a tool of it.
+// TestLocalCheckoutModule checks that the local CLI is a module tool.
 func TestLocalCheckoutModule(t *testing.T) {
 	t.Setenv("GOPROXY", "off") // go mod tidy may fail, without downloading
 	checkout, _ := filepath.Abs(filepath.Join("..", ".."))
 	dir := t.TempDir()
-	data := templateData{Name: "Demo", Slug: "demo", Module: "demo", Mygo: "go run " + cliTool}
-	if err := writeProject(dir, webTemplate, data, checkout, false); err != nil {
+	data := templateData{Name: "Demo", Slug: "demo", Module: "demo"}
+	if err := writeProject(dir, nativeTemplate, data, checkout); err != nil {
 		t.Fatal(err)
 	}
 	if mod, _ := os.ReadFile(filepath.Join(dir, "go.mod")); !strings.Contains(string(mod), "\ntool "+cliTool+"\n") {
 		t.Errorf("the CLI is not a tool of the module:\n%s", mod)
-	}
-}
-
-func TestModuleSpecifier(t *testing.T) {
-	root := filepath.FromSlash("/work")
-	for target, want := range map[string]string{
-		"/work/mygo/packages/cli/index.js": "./mygo/packages/cli/index.js",
-		"/src/mygo/packages/cli/index.js":  "../src/mygo/packages/cli/index.js",
-	} {
-		if got := moduleSpecifier(root, filepath.FromSlash(target)); got != want {
-			t.Errorf("moduleSpecifier(%s) = %s, want %s", target, got, want)
-		}
 	}
 }
 

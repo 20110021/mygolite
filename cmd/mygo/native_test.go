@@ -274,7 +274,7 @@ func TestUploadNatives(t *testing.T) {
 func TestNativeBuildSwiftUpToDate(t *testing.T) {
 	log := fakeGH(t)
 	dir := t.TempDir()
-	src := filepath.Join("..", "..", "examples", "native-module", "modules", "motion")
+	src := filepath.Join("..", "..", "internal", "nativegen", "testdata", "modules", "motion")
 	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
 		t.Fatal(err)
 	}

@@ -433,15 +433,11 @@ func TestListBuildInputs(t *testing.T) {
 		t.Errorf("trees = %q, resources = %q", in.trees, in.resources)
 	}
 	// The CLI embeds its project template.
-	if !slices.Contains(in.fileDirs, filepath.Join(root, "cmd", "mygo", "template", "web")) {
+	if !slices.Contains(in.fileDirs, filepath.Join(root, "cmd", "mygo", "template", "native")) {
 		t.Errorf("fileDirs lacks the embedded template: %q", in.fileDirs)
 	}
-	// It embeds the template's directory whole, with all:, and its
-	// skills, but not the directory of its other embedded files.
-	for _, d := range []string{filepath.Join(root, "cmd", "mygo", "template"), filepath.Join(root, "cmd", "mygo", "skills")} {
-		if !slices.Contains(in.embedTrees, d) {
-			t.Errorf("embedTrees lacks %s: %q", d, in.embedTrees)
-		}
+	if d := filepath.Join(root, "cmd", "mygo", "template"); !slices.Contains(in.embedTrees, d) {
+		t.Errorf("embedTrees lacks %s: %q", d, in.embedTrees)
 	}
 	if slices.Contains(in.embedTrees, filepath.Join(root, "cmd", "mygo")) {
 		t.Errorf("embedTrees has cmd/mygo, which embeds only files: %q", in.embedTrees)

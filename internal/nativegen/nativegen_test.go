@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const example = "../../examples/native-module/modules/language"
+const example = "testdata/modules/language"
 
 func TestLoadExample(t *testing.T) {
 	m, err := Load(example)
@@ -42,11 +42,11 @@ func TestLoadExample(t *testing.T) {
 }
 
 func TestModuleUsingAnother(t *testing.T) {
-	m, err := Load("../../examples/native-module/modules/places")
+	m, err := Load("testdata/modules/places")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dep := m.Deps["github.com/egoist/mygo/examples/native-module/modules/language"]
+	dep := m.Deps["github.com/egoist/mygo/internal/nativegen/testdata/modules/language"]
 	if dep == nil || dep.Name != "Language" {
 		t.Fatalf("deps %v", m.Deps)
 	}
@@ -70,7 +70,7 @@ func TestModuleUsingAnother(t *testing.T) {
 func TestExampleUpToDate(t *testing.T) {
 	stale, err := Stale(example)
 	for _, m := range []string{"places", "motion"} {
-		more, err := Stale("../../examples/native-module/modules/" + m)
+		more, err := Stale("testdata/modules/" + m)
 		if err != nil {
 			t.Fatal(err)
 		}

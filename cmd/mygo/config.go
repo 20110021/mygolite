@@ -18,13 +18,9 @@ import (
 	"github.com/egoist/mygo/i18n"
 )
 
-// The configuration of a project is in one of these files at its root.
-const (
-	jsonConfig = "mygo.json"
-	tsConfig   = "mygo.config.ts"
-)
+const jsonConfig = "mygo.json"
 
-// Config is read from mygo.json or mygo.config.ts in the project root.
+// Config is read from mygo.json in the project root.
 // Every field is optional.
 type Config struct {
 	// Name is the display name of the app (default: directory name).
@@ -513,28 +509,14 @@ func loadConfig(root string) (*Config, error) {
 	return c, nil
 }
 
-// readConfig returns the configuration of the project in root as JSON, and
-// the file it comes from: mygo.json, or mygo.config.ts, which a JavaScript
-// runtime evaluates. Without either it returns nothing. A configuration
-// that cannot be looked at is not one that is not there: carrying on would
-// build an app the project did not configure, so the failure is said.
+// readConfig reads the optional mygo.json configuration.
 func readConfig(root string) (data []byte, file string, err error) {
-	jsonFile, tsFile := filepath.Join(root, jsonConfig), filepath.Join(root, tsConfig)
+	jsonFile := filepath.Join(root, jsonConfig)
 	_, jsonErr := os.Stat(jsonFile)
 	if jsonErr != nil && !os.IsNotExist(jsonErr) {
 		return nil, jsonFile, fmt.Errorf("looking for a configuration: %w", jsonErr)
 	}
-	_, tsErr := os.Stat(tsFile)
-	if tsErr != nil && !os.IsNotExist(tsErr) {
-		return nil, tsFile, fmt.Errorf("looking for a configuration: %w", tsErr)
-	}
-	switch hasJSON, hasTS := jsonErr == nil, tsErr == nil; {
-	case hasJSON && hasTS:
-		return nil, "", fmt.Errorf("%s configures the project too; keep one of them", jsonConfig)
-	case hasTS:
-		data, err = evalTSConfig(root, tsFile)
-		return data, tsFile, err
-	case hasJSON:
+	if jsonErr == nil {
 		data, err = os.ReadFile(jsonFile)
 		return data, jsonFile, err
 	}

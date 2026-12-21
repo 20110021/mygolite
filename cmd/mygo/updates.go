@@ -940,13 +940,13 @@ and .pub, for updates.publicKeys, which sign updates besides Ed25519.`)
 		}
 		logf("Wrote %s (secret) and %s", p.secret, p.public)
 		if p.algorithm == "ed25519" {
-			fmt.Printf("Add to mygo.json, or mygo.config.ts:\n\n  \"updates\": {\n    \"publicKey\": %q,\n    \"github\": \"owner/name\"\n  }\n", p.publicText)
+			fmt.Printf("Add to mygo.json:\n\n  \"updates\": {\n    \"publicKey\": %q,\n    \"github\": \"owner/name\"\n  }\n", p.publicText)
 		} else {
 			pqKeys = append(pqKeys, fmt.Sprintf("      %q: %q", p.algorithm, p.publicText))
 		}
 	}
 	if len(pqKeys) > 0 {
-		fmt.Printf("Add to updates in mygo.json, or mygo.config.ts:\n\n    \"publicKeys\": {\n%s\n    }\n", strings.Join(pqKeys, ",\n"))
+		fmt.Printf("Add to updates in mygo.json:\n\n    \"publicKeys\": {\n%s\n    }\n", strings.Join(pqKeys, ",\n"))
 	}
 	return nil
 }

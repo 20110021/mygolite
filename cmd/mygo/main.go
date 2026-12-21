@@ -21,9 +21,7 @@ Usage:
 
 Commands:
 
-	init [dir]           create a new project (Go + TypeScript frontend built with Vite)
-	skills [get <name>]  list the guides for agents, or print one
-	install-skills [dir] install or update the mygo-skills agent skill
+	init [dir]           create a new project (native UI in Go)
 	vet [dir]            run Go vet and check the native UI
 	migrate-ui [dir]     rewrite native UI of before 1.0 toward 1.0 (-write to apply)
 	generate             write the typed TypeScript client for bound Go services,
@@ -50,10 +48,6 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
-	running = cmd
-	if cmd == "gen" {
-		running = "generate"
-	}
 	// Ctrl+C leaves the line of a step in progress, not its spinner. mygo dev
 	// stops its app first.
 	if cmd == "build" || cmd == "native" || cmd == "generate" || cmd == "gen" || cmd == "init" || cmd == "publish" {
@@ -69,10 +63,6 @@ func main() {
 	switch cmd {
 	case "init":
 		err = runInit(args)
-	case "skills":
-		err = runSkills(args)
-	case "install-skills":
-		err = runInstallSkills(args)
 	case "vet":
 		err = runVet(args)
 	case "migrate-ui":

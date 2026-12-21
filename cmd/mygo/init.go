@@ -10,9 +10,7 @@ import (
 	"image/png"
 	"io/fs"
 	"math"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -27,31 +25,20 @@ type templateData struct {
 	Slug       string
 	Module     string
 	Identifier string
-	// Runtime is the version of the mygo-runtime npm package.
-	Runtime string
-	// CLI is the version of the mygo-cli npm package, which runs mygo in
-	// the scripts of package.json, and Mygo the command they run.
-	CLI, Mygo string
-	// ConfigImport is the module mygo.config.ts imports defineConfig from.
-	ConfigImport string
 }
 
-// The templates of mygo init: a TypeScript frontend, and native UI.
-const (
-	webTemplate    = "web"
-	nativeTemplate = "native"
-)
+const nativeTemplate = "native"
 
 // cliTool is the package of the CLI, which projects of native UI depend on
 // as a tool of their module.
 const cliTool = "github.com/egoist/mygo/cmd/mygo"
 
 func runInit(args []string) error {
-	flags := newFlags("init", "[flags] <dir>", "Creates a new MyGo project. The web template has a TypeScript frontend built\nwith Vite: Bun installs its dependencies, the mygo-cli package among them,\nand runs its scripts, bun run dev and bun run build. The native template\nshows a user interface MyGo draws itself, written in Go with package ui:\nthe module has the CLI as a tool, for go tool mygo dev and go tool mygo\nbuild.")
+	flags := newFlags("init", "[flags] <dir>", "Creates a native MyGo project in Go.")
 	name := flags.String("name", "", "application name (default: directory name)")
 	module := flags.String("module", "", "Go module path (default: directory name)")
 	local := flags.String("mygo", "", "path to a local checkout of MyGo to use via a replace directive")
-	tmpl := flags.String("template", webTemplate, "the project: web (a TypeScript frontend) or native (native UI in Go)")
+	tmpl := flags.String("template", nativeTemplate, "the project template (native)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -59,61 +46,14 @@ func runInit(args []string) error {
 		flags.Usage()
 		return flag2Err("missing project directory")
 	}
-	if *tmpl != webTemplate && *tmpl != nativeTemplate {
-		return flag2Err(fmt.Sprintf("unknown template %q: web or native", *tmpl))
+	if *tmpl != nativeTemplate {
+		return flag2Err(fmt.Sprintf("unknown template %q: expected native", *tmpl))
 	}
 	dir, data, err := newProject(flags.Arg(0), *name, *module)
 	if err != nil {
 		return err
 	}
-	if *tmpl == nativeTemplate {
-		return initNative(dir, data, *local)
-	}
-	data.Runtime, data.CLI, data.Mygo, data.ConfigImport = "^"+version, "^"+version, "mygo", "mygo-cli"
-	if *local != "" {
-		// The packages of the local checkout, like the Go module, and its
-		// CLI, which go run builds from the replaced module.
-		checkout, err := filepath.Abs(*local)
-		if err != nil {
-			return err
-		}
-		runtime := filepath.Join(checkout, "packages", "runtime")
-		if _, err := os.Stat(filepath.Join(runtime, "dist", "index.js")); err != nil {
-			return fmt.Errorf("the packages of %s are not built: run bun install && bun run build there first", checkout)
-		}
-		data.Runtime = "file:" + runtime
-		data.CLI, data.Mygo = "", "go run github.com/egoist/mygo/cmd/mygo"
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		data.ConfigImport = moduleSpecifier(dir, filepath.Join(checkout, "packages", "cli", "index.js"))
-	}
-
-	logf("Creating %s", dir)
-	if err := writeProject(dir, webTemplate, data, *local, false); err != nil {
-		return err
-	}
-
-	if _, err := exec.LookPath("bun"); err != nil {
-		warnf("Bun not found: install it from https://bun.sh, then run bun install")
-	} else {
-		t := con.start("Installing the dependencies")
-		if err := t.end(run(t, "bun", dir, "bun install"), "Installed the dependencies"); err != nil {
-			return err
-		}
-	}
-	if c, err := loadConfig(dir); err != nil {
-		warnf("%v; run mygo generate once it can be read", err)
-	} else {
-		bin := tempBinary(c.executableName())
-		defer os.Remove(bin)
-		if err := buildBinary(c, bin, nil); err == nil {
-			_, _ = generateBindings(c, bin)
-		}
-	}
-
-	fmt.Printf("\nCreated %s. Next steps:\n\n  cd %s\n  bun run dev      # develop with live reload\n  bun run dev:ios      # on the iOS simulator (needs Xcode)\n  bun run dev:android  # on an Android device or emulator (needs Android Studio)\n  bun run build    # package the app\n\n", data.Name, relPath(dir))
-	return nil
+	return initNative(dir, data, *local)
 }
 
 // newProject returns the absolute directory of a new project, which must
@@ -182,7 +122,7 @@ func projectGOROOT() string {
 // a frontend.
 func initNative(dir string, data templateData, local string) error {
 	logf("Creating %s", dir)
-	if err := writeProject(dir, nativeTemplate, data, local, true); err != nil {
+	if err := writeProject(dir, nativeTemplate, data, local); err != nil {
 		return err
 	}
 	fmt.Printf("\nCreated %s. Next steps:\n\n  cd %s\n  go tool mygo dev      # develop with live reload\n  go tool mygo dev -platform ios      # on the iOS simulator (needs Xcode)\n  go tool mygo dev -platform android  # on an Android device or emulator (needs Android Studio)\n  go test               # test the view without a window\n  go tool mygo build    # package the app\n\n", data.Name, relPath(dir))
@@ -190,10 +130,8 @@ func initNative(dir string, data templateData, local string) error {
 }
 
 // writeProject writes a template into dir with the app's icon and its Go
-// module, which depends on MyGo, from local when it is a checkout. With
-// tool, or local, whose CLI the scripts of package.json run with go run, the
-// module has the CLI as a tool, which keeps what it needs in go.sum.
-func writeProject(dir, tmpl string, data templateData, local string, tool bool) error {
+// module, with the CLI as a tool.
+func writeProject(dir, tmpl string, data templateData, local string) error {
 	if err := writeTemplate(dir, tmpl, data); err != nil {
 		return err
 	}
@@ -215,12 +153,7 @@ func writeProject(dir, tmpl string, data templateData, local string, tool bool) 
 		return err
 	}
 	if local == "" {
-		// The version of this CLI rather than @latest, which skips betas,
-		// so the Go module matches the npm packages written above.
-		get := []string{"get", "github.com/egoist/mygo@v" + version}
-		if tool {
-			get = []string{"get", "-tool", cliTool + "@v" + version}
-		}
+		get := []string{"get", "-tool", cliTool + "@v" + version}
 		if err := goCommand(dir, nil, get...).Run(); err != nil {
 			warnf("Could not fetch github.com/egoist/mygo: %v", err)
 		}
@@ -242,32 +175,6 @@ func relPath(dir string) string {
 	return dir
 }
 
-// moduleSpecifier returns how a module in dir imports the file target: a
-// relative path between their real locations, which runtimes resolve
-// imports from, or a file URL where there is none, as between the drives
-// of Windows.
-func moduleSpecifier(dir, target string) string {
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
-	if real, err := filepath.EvalSymlinks(target); err == nil {
-		target = real
-	}
-	rel, err := filepath.Rel(dir, target)
-	if err != nil {
-		path := filepath.ToSlash(target)
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path // C:/…
-		}
-		return (&url.URL{Scheme: "file", Path: path}).String()
-	}
-	rel = filepath.ToSlash(rel)
-	if !strings.HasPrefix(rel, "../") {
-		rel = "./" + rel
-	}
-	return rel
-}
-
 // templateFuncs are the functions of the templates: json renders a value
 // as JSON, which is also a JavaScript literal.
 var templateFuncs = template.FuncMap{
@@ -277,15 +184,7 @@ var templateFuncs = template.FuncMap{
 	},
 }
 
-// writeTemplate installs the bundled skills and template/<tmpl> into dir.
 func writeTemplate(dir, tmpl string, data templateData) error {
-	if err := installSkills(dir); err != nil {
-		return err
-	}
-	return writeTemplateDir(dir, tmpl, data)
-}
-
-func writeTemplateDir(dir, tmpl string, data templateData) error {
 	root := "template/" + tmpl
 	return fs.WalkDir(templateFS, root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

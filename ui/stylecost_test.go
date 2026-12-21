@@ -1,11 +1,7 @@
 package ui
 
 import (
-	"os"
 	"reflect"
-	"regexp"
-	"slices"
-	"strings"
 	"testing"
 	"unsafe"
 
@@ -13,10 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 )
 
-// The table "What a style change costs" in docs/ui/performance.md says
-// what changing each field of Style makes the engine do again. These
-// are the costs it names, by what styleDiff returns for them, and whether
-// the element and what is inside it paint anew with their pose (reposes).
+// Costs of a change to each attribute, by styleDiff and reposes.
 var styleCosts = map[string]struct {
 	bits   uint32
 	repose bool
@@ -28,53 +21,6 @@ var styleCosts = map[string]struct {
 	"Text layout": {dirtyText | dirtyLayout | dirtyPaint | dirtyInherit, false},
 	"Visibility":  {dirtyPaint | dirtyAccess | dirtyInherit, false},
 	"Resolved":    {0, false},
-}
-
-// costTable returns the rows of the cost table of a page: each row's cost
-// and the fields it names.
-func costTable(t *testing.T, path, heading string) (costs []string, fields [][]string) {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(b)
-	i := strings.Index(doc, "\n## "+heading+"\n")
-	if i < 0 {
-		t.Fatalf("%s has no section %q", path, heading)
-	}
-	doc = doc[i+1:]
-	if j := strings.Index(doc[3:], "\n## "); j >= 0 {
-		doc = doc[:j+3]
-	}
-	code := regexp.MustCompile("`((?:s|ui)\\.[A-Za-z]+)`")
-	header := true
-	for line := range strings.SplitSeq(doc, "\n") {
-		if !strings.HasPrefix(line, "|") {
-			if !header {
-				break // the end of the table
-			}
-			continue
-		}
-		cells := strings.Split(line, "|")
-		if len(cells) < 4 || strings.HasPrefix(strings.TrimSpace(cells[1]), "---") {
-			continue
-		}
-		if header {
-			header = false // the header row
-			continue
-		}
-		costs = append(costs, strings.Trim(strings.TrimSpace(cells[1]), "*"))
-		var names []string
-		for _, m := range code.FindAllStringSubmatch(cells[2], -1) {
-			names = append(names, m[1])
-		}
-		fields = append(fields, names)
-	}
-	if len(costs) == 0 {
-		t.Fatalf("%s: no table under %q", path, heading)
-	}
-	return costs, fields
 }
 
 // costSamples are an attribute of each name the cost table lists, with a
@@ -146,17 +92,20 @@ func costSamples() map[string]style.Attr {
 	}
 }
 
-// TestStyleCostTable: every attribute is in the table once, with the cost
-// the engine gives a change of what it sets, and every unit of the
-// resolved style is set by one of them, so that the page stays true as
-// properties are added; the Chinese page lists the same attributes in the
-// same rows.
+// Check each attribute against the expected cost and cover every public unit.
 func TestStyleCostTable(t *testing.T) {
-	costs, rows := costTable(t, "../docs/ui/performance.md", "What a style change costs")
+	rows := map[string][]string{
+		"Repaint":     {"s.Background", "s.BorderColor", "s.BorderStyle", "s.Radius", "ui.GradientFill", "ui.BorderGradient", "s.Shadow", "s.ClipInset", "s.Cursor", "s.BackfaceHidden", "s.Blur", "s.ZIndex"},
+		"Pose":        {"s.Pose", "s.X", "s.Y", "s.Translate", "s.TranslatePercent", "s.TranslateZ", "s.Scale", "s.ScaleX", "s.ScaleY", "s.Rotate", "s.RotateX", "s.RotateY", "s.Skew", "s.Origin", "s.Perspective", "ui.Transforms", "s.Opacity"},
+		"Text paint":  {"s.TextColor", "s.Underline", "s.Strikethrough", "s.WavyUnderline", "s.DottedUnderline", "s.DecorationColor", "s.DecorationThickness", "s.UnderlineOffset", "s.TextBackground", "ui.TextStroke", "ui.TextShadow", "s.SelectionColor", "s.CaretColor", "s.PlaceholderColor", "s.CaretWidth"},
+		"Layout":      {"s.Direction", "s.Reverse", "s.Width", "s.Height", "s.MinWidth", "s.MinHeight", "s.MaxWidth", "s.MaxHeight", "s.Padding", "s.PaddingTop", "s.PaddingRight", "s.PaddingBottom", "s.PaddingLeft", "s.PaddingX", "s.PaddingY", "s.PaddingStart", "s.PaddingEnd", "s.Margin", "s.MarginTop", "s.MarginRight", "s.MarginBottom", "s.MarginLeft", "s.MarginX", "s.MarginY", "s.MarginStart", "s.MarginEnd", "s.Gap", "s.GapX", "s.GapY", "s.Wrap", "s.WrapReverse", "s.Grow", "s.NoShrink", "s.Basis", "s.Shrink", "s.AspectRatio", "s.Align", "s.Justify", "s.AlignSelf", "s.AlignContent", "s.Columns", "s.Rows", "s.AutoRows", "s.AutoColumns", "s.AutoFlow", "s.JustifyItems", "s.JustifySelf", "s.ColumnStart", "s.RowStart", "s.ColumnSpan", "s.RowSpan", "s.Order", "s.Size", "s.Insets", "s.Position", "s.Top", "s.Right", "s.Bottom", "s.Left", "s.InsetStart", "s.InsetEnd", "s.Attach", "s.Overflow", "s.SnapAlign", "s.SnapAlignX", "s.SnapAlignY", "s.BorderWidth", "s.Collapse"},
+		"Text layout": {"s.Font", "s.FontSize", "s.FontWeight", "s.Italic", "s.LineHeight", "s.LetterSpacing", "s.TextAlign", "s.MaxLines", "s.NoWrap", "s.SingleLine", "s.FixedLineHeight", "s.FontFeatures", "s.TabSize", "s.Balance", "s.Pretty", "s.BreakAll", "s.TextBoxTrim", "s.TextBoxEdge", "s.Ellipsis", "s.BaselineShift"},
+		"Visibility":  {"s.Invisible"},
+		"Resolved":    {"s.HitSlop", "s.HitSlopTop", "s.HitSlopRight", "s.HitSlopBottom", "s.HitSlopLeft", "s.HitSlopX", "s.HitSlopY", "s.HitSlopStart", "s.HitSlopEnd", "s.Hover", "s.Pressed", "s.Focused", "s.FocusVisible", "s.Disabled", "s.Checked", "s.Invalid", "s.FocusWithin", "s.GroupHover", "s.GroupPressed", "s.GroupFocusWithin", "ui.Animate", "s.Enter", "s.Exit"},
+	}
 	samples := costSamples()
 	listed := map[string]string{}
-	for i, names := range rows {
-		c := costs[i]
+	for c, names := range rows {
 		want, ok := styleCosts[c]
 		if !ok {
 			t.Errorf("the table names a cost %q the test does not know", c)
@@ -184,7 +133,7 @@ func TestStyleCostTable(t *testing.T) {
 	}
 	for n := range samples {
 		if _, ok := listed[n]; !ok {
-			t.Errorf("%s is not in the cost table of docs/ui/performance.md", n)
+			t.Errorf("%s is not in the cost table", n)
 		}
 	}
 	// Every unit is set by an attribute listed, but those apps cannot give.
@@ -202,15 +151,6 @@ func TestStyleCostTable(t *testing.T) {
 		}
 	}
 
-	zhCosts, zhRows := costTable(t, "../docs-zh/ui/performance.md", "样式改动的开销")
-	if len(zhCosts) != len(costs) {
-		t.Fatalf("docs-zh's cost table has %d rows, the English %d", len(zhCosts), len(costs))
-	}
-	for i := range rows {
-		if !slices.Equal(rows[i], zhRows[i]) {
-			t.Errorf("docs-zh's cost table row %d lists %v, the English %v", i+1, zhRows[i], rows[i])
-		}
-	}
 }
 
 // poke gives v a value other than its zero, reporting whether it could:
