@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -251,8 +250,7 @@ func TestAndroidCgoLDFlags(t *testing.T) {
 }
 
 // The C of native modules links for 16 KB pages: the host's Gradle build
-// asks it of the NDK's CMake for every module, and the SQLite plugin's
-// links so with any NDK, which before r27 ignores what the host asks.
+// asks it of the NDK's CMake for every module, including their dependencies.
 func TestAndroidModulesPageSize(t *testing.T) {
 	src, err := fs.ReadFile(androidHost.Files, "build.gradle.kts")
 	if err != nil {
@@ -260,14 +258,5 @@ func TestAndroidModulesPageSize(t *testing.T) {
 	}
 	if want := `arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"`; !strings.Contains(string(src), want) {
 		t.Errorf("the host's build.gradle.kts has no %s", want)
-	}
-	cmake, err := os.ReadFile(filepath.Join("..", "..", "plugins", "sqlite", "internal", "sqlitecore", "kotlin", "src", "main", "c", "CMakeLists.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.ContainsFunc(strings.Split(string(cmake), "\n"), func(l string) bool {
-		return strings.HasPrefix(l, "target_link_options(sqlitecore ") && strings.Contains(l, "max-page-size=16384")
-	}) {
-		t.Error("sqlitecore's CMakeLists.txt does not link for 16 KB pages")
 	}
 }

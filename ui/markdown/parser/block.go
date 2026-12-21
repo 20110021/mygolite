@@ -108,7 +108,6 @@ func isASCIILetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
 
 // parseTail parses the source again from the restart point.
 func (d *Document) parseTail() {
-	d.retainedTable = 0
 	at, off := d.restartAt, d.restart
 	if at > 1 && d.frontmatterArrived() {
 		at, off = 1, 0
@@ -138,7 +137,6 @@ func (d *Document) finishTable() bool {
 	if d.cut != len(d.src) && !d.finishTableCell(i, int(b.parse.lastChild)) {
 		return false
 	}
-	d.retainedTable = 0
 	d.unheal()
 	return true
 }
@@ -234,12 +232,6 @@ func (d *Document) resumeTable(table int) bool {
 		pos = next
 	}
 
-	// The old last cell can stop being healed even when its source did
-	// not change. Its row must be synchronized again.
-	d.retainedTable, d.retainedTableEnd = table, row
-	if d.healedAt > table && d.healedAt < row {
-		d.retainedTableEnd = d.blocks[d.healedAt].Parent
-	}
 	removed := d.truncate(row, off, true)
 	d.blocks[0].parse.lastChild = int32(table)
 	b = &d.blocks[table]
@@ -321,7 +313,6 @@ func (d *Document) parseShown(resync func(line int) bool) bool {
 // block starts, with no block open, where one started after the change,
 // from which the blocks parsed before are kept.
 func (d *Document) edit(from, to int, text string) {
-	d.retainedTable = 0
 	if d.editTableRow(from, to, text) {
 		return
 	}

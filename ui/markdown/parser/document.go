@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"unsafe"
-
-	"github.com/egoist/mygo/ui/markdown/internal/tablehook"
 )
 
 // Extensions are the syntax a Document reads beyond CommonMark.
@@ -287,9 +285,6 @@ func (b *Block) Healed() bool { return b.healed }
 // Document is Markdown parsed, which takes text appended to it, or edits,
 // and parses only what they change.
 type Document struct {
-	// A retained table prefix from the last tail parse (block indices).
-	retainedTable, retainedTableEnd int
-
 	src string
 	// buf holds the source as text is appended: its bytes before the
 	// source's length never change, so that the source is a string over
@@ -425,20 +420,6 @@ func (d *Document) Source() string { return d.src }
 func (d *Document) Footnote(label string) (int, bool) {
 	i, ok := d.notes[normalizeLabel(label)]
 	return i, ok
-}
-
-func init() {
-	tablehook.RetainedRows = func(doc any, i int) int { return doc.(*Document).retainedTableRows(i) }
-}
-
-// retainedTableRows returns the prefix of rows of table i preserved by
-// the most recent tail parse. A retained row's block indices, source
-// and inlines are unchanged. It returns zero for other tables or parses.
-func (d *Document) retainedTableRows(i int) int {
-	if i <= 0 || i != d.retainedTable {
-		return 0
-	}
-	return (d.retainedTableEnd - (i + 1)) / (1 + len(d.blocks[i].Align))
 }
 
 // Extensions returns what the document reads beyond CommonMark.

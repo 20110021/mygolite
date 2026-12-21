@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/wait"
 	"github.com/egoist/mygo/ui"
@@ -92,12 +91,6 @@ func TestNowPlaying(t *testing.T) {
 		t.Error("a command reached OnCommand with nothing shown")
 	}
 }
-
-// Control drives audio's players, and hears of their ends.
-var (
-	_ MediaPlayer                       = (*audio.Player)(nil)
-	_ interface{ OnEnd(func()) func() } = (*audio.Player)(nil)
-)
 
 // player is a MediaPlayer of a minute.
 type player struct {

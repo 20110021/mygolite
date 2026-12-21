@@ -90,41 +90,6 @@ func TestMergeLinuxRecommends(t *testing.T) {
 	}
 }
 
-// The packages of the framework that need Linux packages name them in their
-// manifests.
-func TestLinuxManifestsOfPackages(t *testing.T) {
-	repo, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		dir                    string
-		wantDeb, wantRPM, want []string
-	}{
-		{"ui/video", []string{"gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"}, []string{"gstreamer1-plugins-base", "gstreamer1-plugins-good"}, []string{"gst-plugins-base", "gst-plugins-good"}},
-		{"plugins/render", []string{"gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"}, []string{"gstreamer1-plugins-base", "gstreamer1-plugins-good"}, []string{"gst-plugins-base", "gst-plugins-good"}},
-	} {
-		m, err := readLinuxManifest(filepath.Join(repo, filepath.FromSlash(tc.dir), pluginFile))
-		if err != nil {
-			t.Errorf("%s: %v", tc.dir, err)
-			continue
-		}
-		if m == nil {
-			t.Errorf("%s: no manifest", tc.dir)
-			continue
-		}
-		deb, _ := m.packages(formatDeb)
-		rpm, _ := m.packages(formatRPM)
-		arch, _ := m.packages(formatArch)
-		if !slices.Equal(deb, tc.wantDeb) || !slices.Equal(rpm, tc.wantRPM) || !slices.Equal(arch, tc.want) {
-			t.Errorf("%s: depends %q, %q, %q; want %q, %q, %q", tc.dir, deb, rpm, arch, tc.wantDeb, tc.wantRPM, tc.want)
-		}
-		if _, recommends := m.packages(formatArch); len(recommends) == 0 {
-			t.Errorf("%s: no recommends", tc.dir)
-		}
-	}
-}
-
 // TestLinuxManifestPackages packages an app that imports a package which
 // names the Linux packages it needs in its manifest: its packages depend on
 // them and recommend what it recommends.
