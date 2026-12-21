@@ -100,7 +100,6 @@ func registerMenuTarget() {
 		method("mygoMenuItemClicked:", func(self id, _ objc.SEL, item id) {
 			theBackend.h.MenuItemClicked(sendInt(item, "tag"))
 		}),
-		method("mygoContextItemClicked:", contextItemClicked),
 		// The app's items keep the state it gave them in a menu that
 		// validates its items.
 		method("validateMenuItem:", func(self id, _ objc.SEL, item id) bool { return sendBool(item, "isEnabled") }),

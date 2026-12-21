@@ -1,9 +1,5 @@
 // Package i18ngen reads the catalogs of an app's messages, checks them,
-// and writes their typed accessors: Go functions in the catalogs'
-// directory, which embed and register them, and a TypeScript module that
-// formats the same messages in pages with mygo-runtime. `mygo generate`,
-// `mygo dev`, `mygo build` and `mygo i18n check` use it, and so does
-// internal/l10n for MyGo's own strings.
+// and writes Go accessors that embed and register them.
 package i18ngen
 
 import (
@@ -97,18 +93,18 @@ type Param struct {
 	Name string // in the message
 	// Type is one of ARB's: String, int, double, num, DateTime or Object.
 	Type string
-	// Go and TS are its names in the accessors.
-	Go, TS string
+	// Go is its name in the accessors.
+	Go string
 }
 
-// Types maps the types of placeholders to Go and TypeScript.
-var types = map[string][2]string{
-	"String":   {"string", "string"},
-	"int":      {"int", "number"},
-	"double":   {"float64", "number"},
-	"num":      {"float64", "number"},
-	"DateTime": {"time.Time", "Date"},
-	"Object":   {"any", "unknown"},
+// Types maps the types of placeholders to Go.
+var types = map[string]string{
+	"String":   "string",
+	"int":      "int",
+	"double":   "float64",
+	"num":      "float64",
+	"DateTime": "time.Time",
+	"Object":   "any",
 }
 
 // packagingKeys are keys of the namespace mygo that no library message
@@ -448,7 +444,7 @@ func (l *loader) readMeta(f *File, k *Key) {
 			names = append(names, a.Name)
 		}
 	}
-	goNames, tsNames := map[string]bool{"_": true}, map[string]bool{}
+	goNames := map[string]bool{"_": true}
 	for _, name := range names {
 		kind, used := kinds[name]
 		if !used && m != nil {
@@ -460,7 +456,7 @@ func (l *loader) readMeta(f *File, k *Key) {
 		} else if !compatible(typ, kind) {
 			l.errorf(f.Name, f.Lines[k.Name], "%q uses %s as a %s argument, which its type %s cannot be", k.Name, name, kind, typ)
 		}
-		k.Params = append(k.Params, Param{Name: name, Type: typ, Go: uniqueParam(goParam(name), goNames), TS: uniqueParam(tsParam(name), tsNames)})
+		k.Params = append(k.Params, Param{Name: name, Type: typ, Go: uniqueParam(goParam(name), goNames)})
 	}
 	if m != nil {
 		l.checkPlurals(f, k.Name, m)
@@ -708,18 +704,6 @@ func goParam(name string) string {
 		return "arg" + name
 	}
 	if slices.Contains(goKeywords, name) || slices.Contains(goReserved, name) {
-		return name + "_"
-	}
-	return name
-}
-
-var tsReserved = strings.Fields(`arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield`)
-
-func tsParam(name string) string {
-	if r, _ := utf8.DecodeRuneInString(name); unicode.IsDigit(r) {
-		return "arg" + name
-	}
-	if slices.Contains(tsReserved, name) {
 		return name + "_"
 	}
 	return name

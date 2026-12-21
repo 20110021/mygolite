@@ -1824,3 +1824,8 @@ func (s *surface) dragPoint(info id) (float64, float64) {
 	p := msgPointFromView(s.view, sel("convertPoint:fromView:"), msgPoint(info, sel("draggingLocation")), 0)
 	return p.X, p.Y
 }
+
+var contextSelectors = map[string]string{
+	"cut:": "cut", "copy:": "copy", "paste:": "paste", "pasteAsPlainText:": "pasteAndMatchStyle",
+	"delete:": "delete", "selectAll:": "selectAll", "undo:": "undo", "redo:": "redo",
+}

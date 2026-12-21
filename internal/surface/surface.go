@@ -100,9 +100,6 @@ type Conn struct {
 	// DIPs, once the event being handled returns. chosen receives the ID of
 	// the item chosen, if one is.
 	PopupMenu func(m *platform.Menu, x, y float64, chosen func(id int))
-	// PlaceWebViews shows the window's web views where the content's last
-	// frame shows them (Surface.PlaceWebViews).
-	PlaceWebViews func(views []platform.WebViewPlacement)
 	// ContentSize, set by a window that takes its content's size
 	// (mygo.FlyoutOptions.FitContent), nil in others, hears the size
 	// the content takes, in DIPs, as a frame laid out at the window's
@@ -147,8 +144,7 @@ type Content interface {
 	AttachContent(conn *Conn)
 }
 
-// WebView is a web view a window made for its content to show
-// (*mygo.WebView, of Window.NewWebView), which package ui places.
+// WebView connects a native embedded view to its placement on the surface.
 type WebView interface {
 	// SurfaceWebView returns the web view's native side when it is of the
 	// window of conn and not destroyed, else nil. Main thread only.

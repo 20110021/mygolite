@@ -10,55 +10,9 @@ import (
 	"github.com/egoist/mygo/style"
 )
 
-// NativeWebView is a web view a window made for its content to show,
-// as *mygo.WebView, of mygo.Window.NewWebView.
-type NativeWebView = surface.WebView
-
-// WebView shows a web view, made with mygo.Window.NewWebView, in the
-// element's content box. A web view has no size of its own: the element
-// stretches across its container (AlignSelf Stretch), and takes the room
-// along it with Grow or a size:
-//
-//	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-//		sidebar()
-//		ui.WebView(app.docs).Style(s.Grow(1))
-//	})
-//
-// The web view shows while its element is in the window and not hidden,
-// and hides, keeping its page, while it is not: a Show switching tabs
-// shows the web view of the tab shown. The element paints a hole through
-// the window's content (the web view is under it, the system's own view),
-// as rounded as its Radius and cut by the scroll containers around it, so
-// that what paints after it shows over the page: its children, popovers,
-// menus, dialogs, tooltips and toasts. The page takes the pointer where it
-// shows and nothing painted over it takes it, and the keyboard once
-// clicked, focused (mygo.WebView.Focus) or tabbed into: Tab stops at the
-// element. The keys the page leaves unhandled come to native UI as if the
-// element had the focus, which the OnKey handlers around it and the
-// shortcuts see. Its background and border paint around the page, which
-// its opacity fades, and assistive technology finds the page inside it.
-// The window learns where it shows only in the frames that moved boxes.
-//
-// The element paints the hole with Draw: an app's Draw on it replaces it.
-// To close a *mygo.WebView as its element goes, destroy it in OnCleanup:
-//
-//	v, _ := win.NewWebView(mygo.WebViewOptions{})
-//	ui.OnCleanup(func() { v.Destroy() })
-//	ui.WebView(v)
-//
-// A Tester, having no window, shows a TestWebView in its place.
-func WebView(v NativeWebView) Element {
-	c := here()
-	el := c.add(kindBox).baseStyle(style.AlignSelf(style.Stretch))
-	if v != nil {
-		c.e.webs().show(el.id, v)
-	}
-	return el
-}
-
 // NativeView shows a view of the platform, a value of a native module's
 // interface that embeds native.View (an NSView on macOS), in the element's
-// content box, as WebView shows a web view: it has no size of its own and
+// content box, where it has no size of its own and
 // takes its size from layout, it is cut to the element's Radius, and what
 // paints after it shows over it, its children first. Make the view once,
 // outside the view function, and show it from there:
@@ -121,7 +75,7 @@ type PlatformView interface {
 type webHost interface {
 	// webViewOf returns the native side of v in the window, nil when it
 	// is of another window or destroyed.
-	webViewOf(v NativeWebView) platform.WebView
+	webViewOf(v surface.WebView) platform.WebView
 	// embedView puts the view of the platform h under the surface,
 	// returning what stands for it there, or nil where it cannot; gone
 	// runs once the view is closed or released.
@@ -130,7 +84,7 @@ type webHost interface {
 	placeWebViews(list []platform.WebViewPlacement)
 }
 
-func (h *windowHost) webViewOf(v NativeWebView) platform.WebView { return v.SurfaceWebView(h.conn) }
+func (h *windowHost) webViewOf(v surface.WebView) platform.WebView { return v.SurfaceWebView(h.conn) }
 
 func (h *windowHost) embedView(view uintptr, gone func()) platform.WebView {
 	if viewhost.Embed == nil {
@@ -140,11 +94,7 @@ func (h *windowHost) embedView(view uintptr, gone func()) platform.WebView {
 }
 
 func (h *windowHost) placeWebViews(list []platform.WebViewPlacement) {
-	if h.conn.PlaceWebViews != nil {
-		h.conn.PlaceWebViews(list)
-	} else {
-		h.conn.Surface.PlaceWebViews(list)
-	}
+	h.conn.Surface.PlaceWebViews(list)
 }
 
 // webViews are the elements of a window showing web views and views of
@@ -167,7 +117,7 @@ type webViews struct {
 type webElem struct {
 	id  nodeID
 	gen uint32
-	v   NativeWebView
+	v   surface.WebView
 	// native is the web view's native side, as the last placement found
 	// it; opacity how opaque the hole painted it.
 	native  platform.WebView
@@ -214,7 +164,7 @@ func (e *engine) webs() *webViews {
 }
 
 // show makes the element id show v.
-func (w *webViews) show(id nodeID, v NativeWebView) {
+func (w *webViews) show(id nodeID, v surface.WebView) {
 	e := w.e
 	we := &webElem{id: id, gen: e.n(id).gen, v: v, opacity: 1}
 	w.elems = append(w.elems, we)

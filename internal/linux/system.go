@@ -744,51 +744,9 @@ func setColorScheme(settings ptr, scheme int32) bool {
 		gObjectSetInt = nil
 		return false
 	}
-	if webKitReadsPreferDark() {
-		gObjectSetBool(settings, cs("gtk-application-prefer-dark-theme"), scheme == colorSchemeDark, 0)
-	}
 	gObjectSetInt(settings, cs(gtkColorScheme), scheme, 0)
 	gObjectNotify(settings, cs("gtk-application-prefer-dark-theme"))
 	return true
-}
-
-var webkitGetMinorVersion func() uint32
-
-// webKitMinorVersion gives the minor version of the WebKitGTK loaded, and
-// whether it is known.
-func webKitMinorVersion() (uint32, bool) {
-	if !webKitLoaded.Load() {
-		return 0, false
-	}
-	if webkitGetMinorVersion == nil && !bind(libWebKit, &webkitGetMinorVersion, "webkit_get_minor_version") {
-		return 0, false
-	}
-	return webkitGetMinorVersion(), true
-}
-
-// webKitReadsPreferDark reports whether the WebKitGTK loaded takes pages'
-// prefers-color-scheme from gtk-application-prefer-dark-theme alone, not
-// from GTK 4.20's color scheme, as before 2.54.
-func webKitReadsPreferDark() bool {
-	if !webKitLoaded.Load() {
-		return false
-	}
-	minor, ok := webKitMinorVersion()
-	return !ok || minor < 54
-}
-
-// colorSchemeToWebKit gives a WebKitGTK loaded after the app set its
-// appearance that appearance, where it reads it from
-// gtk-application-prefer-dark-theme alone.
-func colorSchemeToWebKit() {
-	settings := gtkSettingsGetDefault()
-	if !preferDarkSet || !hasColorScheme(settings) || !webKitReadsPreferDark() {
-		return
-	}
-	// Setting the old setting sets the scheme too: the scheme again after.
-	scheme := interfaceColorScheme(settings)
-	gObjectSetBool(settings, cs("gtk-application-prefer-dark-theme"), scheme == colorSchemeDark, 0)
-	gObjectSetInt(settings, cs(gtkColorScheme), scheme, 0)
 }
 
 // interfaceColorScheme returns gtk-interface-color-scheme, 0 without it.
@@ -960,13 +918,6 @@ func (b *Backend) NotificationsSupported() bool {
 	_, err := bus()
 	return err == nil
 }
-
-// WebViewAvailable reports whether a window showing a web page can have
-// one: WebKitGTK, JavaScriptCore and libsoup, which it needs. Windows
-// showing native UI need GTK alone, so an app whose windows all do runs
-// without them. Loading the libraries is as much as can be known before a
-// page loads.
-func (b *Backend) WebViewAvailable() bool { return webKit() == nil }
 
 func (b *Backend) ShowNotification(n *platform.Notification, done func(error)) {
 	done(b.showNotification(n))

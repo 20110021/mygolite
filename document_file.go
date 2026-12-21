@@ -172,9 +172,6 @@ func (b *docBase) reloadLocked(path string, at *uint64) error {
 	}
 	postMain(func() {
 		fire(&b.onReload)
-		if w := b.parent(); w != nil {
-			emitDocumentReload(w)
-		}
 	})
 	b.notify()
 	return nil

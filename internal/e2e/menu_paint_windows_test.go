@@ -24,8 +24,6 @@ func menuPainted() (painted, ok bool) {
 // which invalidates that item and draws it.
 func TestPopupMenuPainted(t *testing.T) {
 	w := newWindow(t, mygo.WindowOptions{Width: 300, Height: 200})
-	w.Page().LoadHTML("<p>menu</p>", "")
-	waitFor(t, w, "document.readyState === 'complete'")
 	menu := mygo.NewMenu([]*mygo.MenuItem{{Label: "One"}, {Label: "Two"}})
 	done := make(chan struct{})
 	go func() {

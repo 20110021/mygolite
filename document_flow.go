@@ -232,10 +232,6 @@ func (b *docBase) attach(w *Window) {
 		}
 		refreshDocumentMenus()
 	})
-	if p := w.Page(); p != nil {
-		// The document names the window, not the page.
-		p.OnPageTitleUpdated(func(e *TitleEvent) { e.PreventDefault() })
-	}
 }
 
 // focus brings b's window to the front.

@@ -423,7 +423,6 @@ func (a *Application) updateLocale(tell bool) {
 	}
 	contentLocaleChanged()
 	if localeChanged || catalogChanged {
-		pagesLocaleChanged(next.locale)
 		relabelMenus()
 		fire1(&locales.onLocaleChanged, next.locale)
 	}

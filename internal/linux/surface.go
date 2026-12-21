@@ -107,13 +107,13 @@ var (
 	parentSnapshot, parentSizeAllocate, parentFocus, parentDispose ptr
 	cbWidgetDispose                                                ptr
 
-	cbWidgetClassInit, cbWidgetSnapshot, cbWidgetAllocate, cbWidgetContains   ptr
-	cbWidgetFocus, cbSurfaceEvent, cbSurfaceEnter, cbSurfaceLeave             ptr
-	cbSurfaceFocusIn, cbSurfaceFocusOut, cbSurfaceRealize                     ptr
-	cbSurfaceUnrealize, cbSurfaceTick, cbDrawHidden, cbPlaceLater, cbIMCommit ptr
-	cbIMPreedit, cbIMPreeditEnd, cbDMABUFRelease, cbDMABUFReleased            ptr
-	cbFrameRelease                                                            ptr
-	surfaceCursors                                                            = map[platform.Cursor]ptr{}
+	cbWidgetClassInit, cbWidgetSnapshot, cbWidgetAllocate, cbWidgetContains ptr
+	cbWidgetFocus, cbSurfaceEvent, cbSurfaceEnter, cbSurfaceLeave           ptr
+	cbSurfaceFocusIn, cbSurfaceFocusOut, cbSurfaceRealize                   ptr
+	cbSurfaceUnrealize, cbSurfaceTick, cbDrawHidden, cbIMCommit             ptr
+	cbIMPreedit, cbIMPreeditEnd, cbDMABUFRelease, cbDMABUFReleased          ptr
+	cbFrameRelease                                                          ptr
+	surfaceCursors                                                          = map[platform.Cursor]ptr{}
 )
 
 // gTypeQueryInfo is GTypeQuery.
@@ -286,11 +286,6 @@ type surface struct {
 	dragEscaped  bool
 	dropTarget   ptr
 	dataDrop     *gtkDataDrop
-	// layers is the overlay of the area over web, the GtkFixed of the
-	// web views under it, and placed where the content shows them
-	// (webview.go), once the window has some.
-	layers, web ptr
-	placed      []platform.WebViewPlacement
 	// access is what assistive technology sees of the content, from the
 	// first time it asks (surface_access.go).
 	access *accessTree
@@ -334,14 +329,12 @@ func (w *window) createSurface() {
 func (w *window) contentWidget() ptr {
 	if s := w.surface; s != nil {
 		switch {
-		case s.layers != 0:
-			return s.layers
 		case s.offload != 0:
 			return s.offload
 		}
 		return s.area
 	}
-	return w.web
+	return 0
 }
 
 func (s *surface) destroy() {
@@ -576,7 +569,7 @@ func region(rects []image.Rectangle) ptr {
 // blend).
 func (s *surface) memoryFormat() int32 {
 	const premultipliedBGRA, opaqueBGRX = 0, 29
-	if s.w.opts.Transparent || s.layers != 0 {
+	if s.w.opts.Transparent {
 		return premultipliedBGRA
 	}
 	return opaqueBGRX
@@ -1510,18 +1503,11 @@ func initSurfaceCallbacks() {
 	// before the window's destroy signal, closes the web view first: a
 	// widget leaves no children as it goes.
 	cbWidgetDispose = purego.NewCallback(func(object ptr) {
-		if v := clipViews[object]; v != nil {
-			v.closeWebView()
-		}
 		purego.SyscallN(parentDispose, object)
 	})
 	cbWidgetSnapshot = purego.NewCallback(func(widget, snapshot ptr) {
 		if s := surfaceAreas[widget]; s != nil {
 			s.snapshot(snapshot)
-			return
-		}
-		if v := clipViews[widget]; v != nil {
-			v.snapshotClip(widget, snapshot)
 			return
 		}
 		purego.SyscallN(parentSnapshot, widget, snapshot)
@@ -1540,17 +1526,9 @@ func initSurfaceCallbacks() {
 		if x < 0 || y < 0 || x >= float64(gtkWidgetGetWidth(widget)) || y >= float64(gtkWidgetGetHeight(widget)) {
 			return false
 		}
-		if s := surfaceAreas[widget]; s != nil && len(s.placed) > 0 {
-			return s.webViewAt(x, y) == nil
-		}
 		return true
 	})
 	cbWidgetFocus = purego.NewCallback(func(widget ptr, direction int32) bool {
-		if v := clipViews[widget]; v != nil {
-			if handled, ok := v.clipFocus(direction); ok {
-				return handled
-			}
-		}
 		r, _, _ := purego.SyscallN(parentFocus, widget, uintptr(direction))
 		return uint32(r) != 0
 	})
@@ -1571,13 +1549,6 @@ func initSurfaceCallbacks() {
 			s.tick = 0
 		}
 		return s.again
-	})
-	cbPlaceLater = purego.NewCallback(func(data ptr) int32 {
-		if s := b().surfaceOf(data); s != nil && s.placeLater {
-			s.placeLater = false
-			s.placeWebViews()
-		}
-		return 0 // G_SOURCE_REMOVE
 	})
 	cbDrawHidden = purego.NewCallback(func(data ptr) int32 {
 		if s := b().surfaceOf(data); s != nil {
@@ -1715,3 +1686,5 @@ func initSurfaceCallbacks() {
 		}
 	})
 }
+
+func (*surface) PlaceWebViews([]platform.WebViewPlacement) {}

@@ -1,16 +1,10 @@
-//go:build (linux && !android && (amd64 || arm64 || loong64)) || js || android
+//go:build (linux && !android && (amd64 || arm64 || loong64)) || android
 
-// Package gl draws scenes with OpenGL 3.3, OpenGL ES 3.0 or WebGL 2 into
-// the framebuffer bound when Render is called: a canvas's (package web),
-// an Android window's surface, or, in tests on Linux, an offscreen
-// framebuffer (Offscreen). Every op of a scene is an instanced
+// Package gl draws scenes into the current OpenGL framebuffer. Each op is an instanced
 // quad drawn by one shader (shader.glsl, compiled when the renderer
 // starts), from the instances package gpu builds; clips are scissor
 // rectangles, with the innermost rounded clip computed in the shader, as
-// in packages d3d11 and metal. GL functions come from libepoxy on Linux,
-// called with purego (no cgo), from EGL and GLES on Android, and
-// from the current WebGL 2 context in browsers (load_js.go), through
-// syscall/js.
+// in packages d3d11 and metal. GL functions come from libepoxy on Linux.
 package gl
 
 import (

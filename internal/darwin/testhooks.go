@@ -565,55 +565,6 @@ var (
 	cgEventSetLocation         func(event uintptr, p NSPoint)
 )
 
-// TestPinch pinches a touchpad at a point of a window showing native UI
-// (top-left origin, in points), growing the content by magnification, as
-// a magnify event of macOS says it. It reports false when the event it
-// makes is not one.
-func TestPinch(handle uintptr, x, y, magnification float64) (ok bool) {
-	w := theBackend.byNSWindow[id(handle)]
-	if w == nil || w.surface == nil {
-		return false
-	}
-	testSideOnce.Do(func() {
-		purego.RegisterLibFunc(&cgEventSetIntegerValueField, libCG, "CGEventSetIntegerValueField")
-	})
-	testPinchOnce.Do(func() {
-		purego.RegisterLibFunc(&cgEventSetType, libCG, "CGEventSetType")
-		purego.RegisterLibFunc(&cgEventSetDoubleValueField, libCG, "CGEventSetDoubleValueField")
-		purego.RegisterLibFunc(&cgEventSetLocation, libCG, "CGEventSetLocation")
-	})
-	withPool(func() {
-		content := msgRect(send(w.win, "contentView"), sel("frame"))
-		want := NSPoint{x, content.Size.Height - y}
-		ev := msgMouseEvent(class("NSEvent"), sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
-			5, want, 0, 0, sendInt(w.win, "windowNumber"), 0, 0, 0, 0) // NSEventTypeMouseMoved
-		// A gesture event of the window server, of the HID system's zoom
-		// type, which AppKit makes a magnify event of.
-		cg := uintptr(send(ev, "CGEvent"))
-		cgEventSetType(cg, 29)                             // kCGSEventGesture
-		cgEventSetIntegerValueField(cg, 110, 8)            // gesture type: kIOHIDEventTypeZoom
-		cgEventSetDoubleValueField(cg, 113, magnification) // zoom value
-		ev = send(class("NSEvent"), "eventWithCGEvent:", cg)
-		if ev == 0 || sendInt(ev, "type") != 30 { // NSEventTypeMagnify
-			return
-		}
-		// The way through CGEvent moves the point by the window's origin
-		// once more: move it back (CoreGraphics' y goes down).
-		near := func(p NSPoint) bool { return math.Abs(p.X-want.X) < 0.5 && math.Abs(p.Y-want.Y) < 0.5 }
-		if got := msgPoint(ev, sel("locationInWindow")); !near(got) {
-			at := cgEventGetLocation(cg)
-			cgEventSetLocation(cg, NSPoint{at.X - (got.X - want.X), at.Y + (got.Y - want.Y)})
-			ev = send(class("NSEvent"), "eventWithCGEvent:", cg)
-			if ev == 0 || !near(msgPoint(ev, sel("locationInWindow"))) {
-				return
-			}
-		}
-		send(w.surface.view, "magnifyWithEvent:", uintptr(ev))
-		ok = true
-	})
-	return ok
-}
-
 // TestSwipe swipes left (back) or right (forward) in a window showing
 // native UI, as a touchpad swiping between pages and the side buttons of
 // mice through their makers' software do. It reports false when the event
@@ -739,117 +690,6 @@ func TestSetPopoverAnchorAppearance(handle uintptr, dark bool) {
 		name = "NSAppearanceNameDarkAqua"
 	}
 	send(view, "setAppearance:", uintptr(send(class("NSAppearance"), "appearanceNamed:", uintptr(nsString(name)))))
-}
-
-// TestWebViewAttached reports whether a window's web view is in its view
-// hierarchy.
-func TestWebViewAttached(handle uintptr) bool {
-	w := theBackend.byNSWindow[id(handle)]
-	return w != nil && send(w.web, "window") == w.win
-}
-
-// TestTabFocusesLinks reports whether Tab reaches links and form controls
-// that are not text fields in a window's page.
-func TestTabFocusesLinks(handle uintptr) bool {
-	w := theBackend.byNSWindow[id(handle)]
-	return w != nil && w.web != 0 && sendBool(send(send(w.web, "configuration"), "preferences"), "tabFocusesLinks")
-}
-
-// TestBackgroundThrottlingOff reports whether the page of a window, or of
-// its first web view, keeps running while it can't be seen: every one of
-// throttlingPrefs WebKit has at its value for that, and the web view's
-// window occlusion detection off where WebKit has it; and how many of
-// those settings WebKit has.
-func TestBackgroundThrottlingOff(handle uintptr, webView bool) (off bool, settings int) {
-	w := theBackend.byNSWindow[id(handle)]
-	if w != nil && webView {
-		if len(w.webViews) == 0 {
-			return false, 0
-		}
-		w = w.webViews[0]
-	}
-	if w == nil || w.web == 0 {
-		return false, 0
-	}
-	off = true
-	withPool(func() {
-		prefs := send(send(w.web, "configuration"), "preferences")
-		for _, p := range throttlingPrefs {
-			if respondsTo(prefs, p.get) {
-				settings++
-				v := uintptr(send(prefs, p.get))
-				if p.boolean {
-					v = boolArg(byte(v) != 0)
-				}
-				off = off && v == p.off
-			}
-		}
-		if respondsTo(w.web, spiWindowOcclusionDetectionEnabled) {
-			settings++
-			off = off && !sendBool(w.web, spiWindowOcclusionDetectionEnabled)
-		}
-	})
-	return off, settings
-}
-
-// TestMockCaptureDevices gives a window's page WebKit's mock camera and
-// microphone, which getUserMedia() captures without devices or the
-// system's permission (private -[WKPreferences
-// _setMockCaptureDevicesEnabled:]), even while the page is not focused
-// (_setGetUserMediaRequiresFocus:), for the pages it loads from then on;
-// false when WebKit doesn't answer them.
-func TestMockCaptureDevices(handle uintptr) bool {
-	w := theBackend.byNSWindow[id(handle)]
-	if w == nil || w.web == 0 {
-		return false
-	}
-	prefs := send(send(w.web, "configuration"), "preferences")
-	if !respondsTo(prefs, spiSetMockCaptureDevicesEnabled) {
-		return false
-	}
-	send(prefs, spiSetMockCaptureDevicesEnabled, boolArg(true))
-	if respondsTo(prefs, spiSetMediaDevicesEnabled) {
-		send(prefs, spiSetMediaDevicesEnabled, boolArg(true))
-	}
-	if respondsTo(prefs, spiSetMockCaptureDevicesPromptEnabled) {
-		send(prefs, spiSetMockCaptureDevicesPromptEnabled, boolArg(false))
-	}
-	if respondsTo(prefs, spiSetGetUserMediaRequiresFocus) {
-		send(prefs, spiSetGetUserMediaRequiresFocus, boolArg(false))
-	}
-	return true
-}
-
-// TestAllowsPictureInPicture reports whether a window's page lets its
-// videos go into picture in picture, and false for supported when WebKit
-// doesn't answer its private _allowsPictureInPictureMediaPlayback.
-func TestAllowsPictureInPicture(handle uintptr) (allowed, supported bool) {
-	w := theBackend.byNSWindow[id(handle)]
-	if w == nil || w.web == 0 {
-		return false, false
-	}
-	prefs := send(send(w.web, "configuration"), "preferences")
-	if !respondsTo(prefs, spiAllowsPictureInPictureMediaPlayback) {
-		return false, false
-	}
-	return sendBool(prefs, spiAllowsPictureInPictureMediaPlayback), true
-}
-
-// TestPageGestures reports whether a swipe navigates and a pinch magnifies
-// the page of a window, or with webView 0 or more, of its web view of that
-// index, as WKWebView's properties say. ok is false without that page.
-func TestPageGestures(handle uintptr, webView int) (swipe, pinch, ok bool) {
-	w := theBackend.byNSWindow[id(handle)]
-	if w != nil && webView >= 0 {
-		if webView >= len(w.webViews) {
-			return false, false, false
-		}
-		w = w.webViews[webView]
-	}
-	if w == nil || w.web == 0 {
-		return false, false, false
-	}
-	return sendBool(w.web, "allowsBackForwardNavigationGestures"), sendBool(w.web, "allowsMagnification"), true
 }
 
 // TestActivate brings the application in front, as clicking its Dock icon
@@ -1039,61 +879,6 @@ func TestWindowBacking(handle uintptr) (opaque bool, alpha float64) {
 	return opaque, alpha
 }
 
-// TestDockInspector opens the web inspector of a window docked to it, and
-// reports whether the window has one.
-func TestDockInspector(handle uintptr) bool {
-	w := theBackend.byNSWindow[id(handle)]
-	if w == nil {
-		return false
-	}
-	in := w.inspector()
-	if in == 0 {
-		return false
-	}
-	send(in, "show")
-	send(in, "attach")
-	return true
-}
-
-// TestInspectorPlace reports where the docked inspector of a window is:
-// "content" in its content view, "frame" elsewhere in the window, "" when
-// the window has none.
-func TestInspectorPlace(handle uintptr) string {
-	w := theBackend.byNSWindow[id(handle)]
-	if w == nil {
-		return ""
-	}
-	var find func(view id) id
-	find = func(view id) id {
-		if view != w.web && sendBool(view, "isKindOfClass:", uintptr(class("WKWebView"))) {
-			return view
-		}
-		for _, sub := range arrayItems(send(view, "subviews")) {
-			if found := find(sub); found != 0 {
-				return found
-			}
-		}
-		return 0
-	}
-	content := send(w.win, "contentView")
-	switch in := find(send(content, "superview")); {
-	case in == 0:
-		return ""
-	case sendBool(in, "isDescendantOf:", uintptr(content)):
-		return "content"
-	default:
-		return "frame"
-	}
-}
-
-// TestSetDroppedFiles makes paths the files of the next drop on a window's
-// page, as if they had been dragged there.
-func TestSetDroppedFiles(handle uintptr, paths []string) {
-	if w := theBackend.byNSWindow[id(handle)]; w != nil {
-		w.dropped = paths
-	}
-}
-
 // TestDockTileImage renders the content of the Dock tile offscreen, as the
 // Dock does, to PNG; nil when the tile shows the plain application icon.
 func TestDockTileImage() []byte {
@@ -1256,18 +1041,6 @@ func TestAppKey(code uint16, chars string) {
 func TestKeyShift(handle uintptr, code uint16, chars string, shift bool) bool {
 	w := theBackend.byNSWindow[id(handle)]
 	if w == nil || w.surface == nil {
-		return false
-	}
-	sendKeyToWindow(w, code, chars, shift)
-	return true
-}
-
-// TestPageKeyShift presses a key in a window showing a web page, which the
-// window sends to its first responder as it does the keyboard's, with Shift
-// held when shift is set. It reports false for a window without a page.
-func TestPageKeyShift(handle uintptr, code uint16, chars string, shift bool) bool {
-	w := theBackend.byNSWindow[id(handle)]
-	if w == nil || w.web == 0 {
 		return false
 	}
 	sendKeyToWindow(w, code, chars, shift)
@@ -1835,61 +1608,6 @@ func TestCancelModal(handle uintptr) bool {
 	return true
 }
 
-// TestRightClickPage right-clicks (x, y), in points from the top-left
-// corner of a window's content, as TestClick clicks. WebKit opens the
-// page's context menu once the page heard the click, later.
-func TestRightClickPage(handle uintptr, x, y float64) {
-	testMouse(handle, x, y, false, 3, 4) // NSEventTypeRightMouseDown, RightMouseUp
-}
-
-// TestPageMenu returns the titles of the items of the page's context menu
-// being shown, "-" for separators, and false when none is.
-func TestPageMenu() ([]string, bool) {
-	menu := openContextMenu
-	if menu == 0 {
-		return nil, false
-	}
-	labels := []string{}
-	for i := range sendInt(menu, "numberOfItems") {
-		item := send(menu, "itemAtIndex:", uintptr(i))
-		switch {
-		case sendBool(item, "isHidden"):
-		case sendBool(item, "isSeparatorItem"):
-			labels = append(labels, "-")
-		default:
-			labels = append(labels, goString(send(item, "title")))
-		}
-	}
-	return labels, true
-}
-
-// TestChoosePageMenuItem chooses the item titled label of the page's
-// context menu being shown, as a click on it does, closes the menu, and
-// reports whether it has one.
-func TestChoosePageMenuItem(label string) bool {
-	menu := openContextMenu
-	if menu == 0 {
-		return false
-	}
-	for i := range sendInt(menu, "numberOfItems") {
-		item := send(menu, "itemAtIndex:", uintptr(i))
-		if !sendBool(item, "isHidden") && !sendBool(item, "isSeparatorItem") && goString(send(item, "title")) == label {
-			send(menu, "performActionForItemAtIndex:", uintptr(i))
-			send(menu, "cancelTracking")
-			return true
-		}
-	}
-	return false
-}
-
-// TestDismissPageMenu closes the page's context menu being shown, if one
-// is.
-func TestDismissPageMenu() {
-	if openContextMenu != 0 {
-		send(openContextMenu, "cancelTracking")
-	}
-}
-
 var (
 	testPixelsOnce                   sync.Once
 	cgWindowListCreateImage          func(bounds NSRect, list, window, options uint32) uintptr
@@ -2038,87 +1756,47 @@ func TestClearStatusItemVisible(name string) {
 	})
 }
 
-// TestDeferredInputContext intercepts a window's web view's inputContext
-// during mouse events so GUI tests can complete
-// -[NSTextInputContext handleEvent:completionHandler:] out of order.
-type TestDeferredInputContext struct {
-	w        *window
-	obj      id
-	hidden   bool
-	handlers []uintptr
-}
-
-var (
-	testDeferredCtxOnce sync.Once
-	testDeferredCtxs    = map[id]*TestDeferredInputContext{}
-)
-
-// TestDeferWebViewInputContext installs a deferred fake inputContext on the
-// web view of the window handle. Only left-mouse down/up/drag events are
-// deferred; other mouse events complete immediately as unhandled so stray
-// pointer movement on a runner cannot perturb the queue.
-func TestDeferWebViewInputContext(handle uintptr) *TestDeferredInputContext {
+func TestPinch(handle uintptr, x, y, magnification float64) (ok bool) {
 	w := theBackend.byNSWindow[id(handle)]
-	if w == nil {
-		return nil
+	if w == nil || w.surface == nil {
+		return false
 	}
-	testDeferredCtxOnce.Do(func() {
-		classDef("MyGoTestE2EDeferredInputContext", "NSObject", nil, []objc.MethodDef{
-			method("handleEvent:completionHandler:", func(self id, _ objc.SEL, ev id, handler uintptr) {
-				d := testDeferredCtxs[self]
-				if d == nil {
-					callBlock(handler, 0)
-					return
-				}
-				switch sendInt(ev, "type") {
-				case 1, 2, 6: // NSEventTypeLeftMouseDown, LeftMouseUp, LeftMouseDragged
-					d.handlers = append(d.handlers, blockCopy(handler))
-				default:
-					callBlock(handler, 0)
-				}
-			}),
-		})
+	testSideOnce.Do(func() {
+		purego.RegisterLibFunc(&cgEventSetIntegerValueField, libCG, "CGEventSetIntegerValueField")
 	})
-	d := &TestDeferredInputContext{
-		w:   w,
-		obj: alloc("MyGoTestE2EDeferredInputContext"),
-	}
-	testDeferredCtxs[d.obj] = d
-	w.mouseOrder.testInputContext = func() id {
-		if d.hidden {
-			return 0
+	testPinchOnce.Do(func() {
+		purego.RegisterLibFunc(&cgEventSetType, libCG, "CGEventSetType")
+		purego.RegisterLibFunc(&cgEventSetDoubleValueField, libCG, "CGEventSetDoubleValueField")
+		purego.RegisterLibFunc(&cgEventSetLocation, libCG, "CGEventSetLocation")
+	})
+	withPool(func() {
+		content := msgRect(send(w.win, "contentView"), sel("frame"))
+		want := NSPoint{x, content.Size.Height - y}
+		ev := msgMouseEvent(class("NSEvent"), sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+			5, want, 0, 0, sendInt(w.win, "windowNumber"), 0, 0, 0, 0) // NSEventTypeMouseMoved
+		// A gesture event of the window server, of the HID system's zoom
+		// type, which AppKit makes a magnify event of.
+		cg := uintptr(send(ev, "CGEvent"))
+		cgEventSetType(cg, 29)                             // kCGSEventGesture
+		cgEventSetIntegerValueField(cg, 110, 8)            // gesture type: kIOHIDEventTypeZoom
+		cgEventSetDoubleValueField(cg, 113, magnification) // zoom value
+		ev = send(class("NSEvent"), "eventWithCGEvent:", cg)
+		if ev == 0 || sendInt(ev, "type") != 30 { // NSEventTypeMagnify
+			return
 		}
-		return d.obj
-	}
-	return d
-}
-
-// Pending reports how many left-mouse events have reached the deferred input context.
-func (d *TestDeferredInputContext) Pending() int { return len(d.handlers) }
-
-// Complete invokes the index-th deferred completion handler with handled.
-func (d *TestDeferredInputContext) Complete(index int, handled bool) {
-	callBlock(d.handlers[index], boolArg(handled))
-}
-
-// SetHidden makes the view's test inputContext return nil when hidden is true.
-func (d *TestDeferredInputContext) SetHidden(hidden bool) { d.hidden = hidden }
-
-// Restore removes the test inputContext and releases its resources.
-func (d *TestDeferredInputContext) Restore() {
-	if d == nil {
-		return
-	}
-	if d.w != nil {
-		d.w.mouseOrder.testInputContext = nil
-	}
-	for _, h := range d.handlers {
-		blockRelease(h)
-	}
-	d.handlers = nil
-	if d.obj != 0 {
-		delete(testDeferredCtxs, d.obj)
-		release(d.obj)
-		d.obj = 0
-	}
+		// The way through CGEvent moves the point by the window's origin
+		// once more: move it back (CoreGraphics' y goes down).
+		near := func(p NSPoint) bool { return math.Abs(p.X-want.X) < 0.5 && math.Abs(p.Y-want.Y) < 0.5 }
+		if got := msgPoint(ev, sel("locationInWindow")); !near(got) {
+			at := cgEventGetLocation(cg)
+			cgEventSetLocation(cg, NSPoint{at.X - (got.X - want.X), at.Y + (got.Y - want.Y)})
+			ev = send(class("NSEvent"), "eventWithCGEvent:", cg)
+			if ev == 0 || !near(msgPoint(ev, sel("locationInWindow"))) {
+				return
+			}
+		}
+		send(w.surface.view, "magnifyWithEvent:", uintptr(ev))
+		ok = true
+	})
+	return ok
 }

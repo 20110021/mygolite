@@ -930,7 +930,9 @@ func (g *GlobalShortcutModule) RegisterWith(acc string, opts GlobalShortcutOptio
 		g.onKeys[id] = opts.OnKeys
 	}
 	g.mu.Unlock()
-	if err := onMainValue(func() error { return backend().RegisterHotkey(id, acc, platform.HotkeyOptions{Name: opts.ID, Description: opts.Description}) }); err != nil {
+	if err := onMainValue(func() error {
+		return backend().RegisterHotkey(id, acc, platform.HotkeyOptions{Name: opts.ID, Description: opts.Description})
+	}); err != nil {
 		g.mu.Lock()
 		if g.byKey[key] == id {
 			delete(g.byKey, key)
@@ -1063,7 +1065,7 @@ type TrayOptions struct {
 	// rate whose unit changes ("60K", then "1.3M"). Otherwise only its
 	// digits share a width.
 	MonospacedTitle bool
-	ToolTip string
+	ToolTip         string
 	// Removable allows the user to remove the icon from the menu bar by
 	// dragging it out while holding ⌘ (macOS). Removal hides the icon
 	// without quitting the app (Visible becomes false and OnVisibleChange
@@ -1448,34 +1450,6 @@ func NotificationSendersSupported() bool {
 		return notificationSendersSupported(b)
 	})
 }
-
-// WebViewAvailable reports whether the system webview is there, and so
-// whether a window showing a web page can work: WKWebView on macOS,
-// WebKitGTK on Linux, the WebView2 Runtime on Windows. A window showing
-// native UI (WindowOptions.Content) needs none, so an app whose windows all
-// do runs without one, and this reports false in browsers, which show
-// native UI only.
-//
-// Ask before creating the first window showing a page, as NewWindow panics
-// when the platform has no webview. It may be called from any goroutine,
-// also in main before App.Run:
-//
-//	mygo.App.WhenReady(func() {
-//		if mygo.WebViewAvailable() {
-//			mygo.NewWindow(mygo.WindowOptions{URL: "/"})
-//		} else {
-//			mygo.NewWindow(mygo.WindowOptions{Content: ui.View(offlineView)})
-//		}
-//	})
-//
-// It looks for the runtime without starting it: on Windows for the
-// WebView2 Runtime or a WebView2Loader.dll next to the executable, on
-// Linux by loading WebKitGTK. A runtime that is there but broken still
-// reports true; the window then reports calls that need its page as
-// failed. Once a window showing a page started the runtime, it reports
-// whether that worked. A Windows app built with the tag mygo_nowebview,
-// which leaves WebView2 out, reports false.
-func WebViewAvailable() bool { return backend().WebViewAvailable() }
 
 var notificationImagesOnce sync.Once
 

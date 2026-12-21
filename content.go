@@ -88,9 +88,8 @@ func (w *Window) attachContent(content Content) {
 				}
 			})
 		},
-		PostMain:      postMain,
-		IsMainThread:  isMainThread,
-		PlaceWebViews: w.placeWebViews,
+		PostMain:     postMain,
+		IsMainThread: isMainThread,
 		PopupMenu: func(m *platform.Menu, x, y float64, chosen func(int)) {
 			pos := &platform.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
 			menu := NewMenu(contentMenu(m, chosen))
@@ -137,24 +136,6 @@ func contentMenu(m *platform.Menu, chosen func(int)) []*MenuItem {
 		items = append(items, it)
 	}
 	return items
-}
-
-// page runs fn with the native window, unless the window shows Content
-// and so has no page.
-func (w *Window) page(fn func(n platform.Window)) {
-	if w.content {
-		return
-	}
-	w.do(fn)
-}
-
-// pageGet is page for functions returning a value.
-func pageGet[T any](w *Window, fn func(n platform.Window) T) T {
-	if w.content {
-		var zero T
-		return zero
-	}
-	return get(w, fn)
 }
 
 // Invalidate redraws the window's Content, and looks again at its

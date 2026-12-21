@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/internal/bridge"
 	"github.com/egoist/mygo/internal/l10n"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
@@ -353,57 +352,6 @@ func TestRegion(t *testing.T) {
 	}
 }
 
-// pageLocale returns the language the bridge configuration of the scripts
-// of a page's document start tells it.
-func pageLocale(t *testing.T, scripts []platform.UserScript) (locale, dir string) {
-	t.Helper()
-	for _, s := range scripts {
-		if i := strings.Index(s.Source, `"locale":"`); i >= 0 && strings.Contains(s.Source, "__MYGO_CONFIG__") {
-			rest := s.Source[i+len(`"locale":"`):]
-			locale = rest[:strings.IndexByte(rest, '"')]
-			j := strings.Index(s.Source, `"dir":"`)
-			rest = s.Source[j+len(`"dir":"`):]
-			return locale, rest[:strings.IndexByte(rest, '"')]
-		}
-	}
-	t.Fatal("no bridge in the scripts")
-	return "", ""
-}
-
-func TestPagesLocale(t *testing.T) {
-	localeTest(t, []string{"en", "ar", "de"}, "en-US")
-	_, fw := readyWindow(t, WindowOptions{Page: PageOptions{PreloadScript: "window.preloaded = 1"}})
-	if l, d := pageLocale(t, fw.UserScripts()); l != "en" || d != "ltr" {
-		t.Errorf("the page starts with %q %q", l, d)
-	}
-	fw.ClearScripts()
-	App.SetLocale("ar-EG")
-	onMain(func() {})
-	scripts := fw.UserScripts()
-	if l, d := pageLocale(t, scripts); l != "ar" || d != "rtl" {
-		t.Errorf("a page loaded later starts with %q %q", l, d)
-	}
-	onMain(func() {
-		if !fb.UIRightToLeft {
-			t.Error("the backend lays its widgets out left to right in Arabic")
-		}
-	})
-	if !slices.ContainsFunc(scripts, func(s platform.UserScript) bool { return s.Source == "window.preloaded = 1" }) {
-		t.Error("the preload script was lost")
-	}
-	evaled := strings.Join(fw.Scripts(), "\n")
-	if !strings.Contains(evaled, bridge.LocaleEvent) || !strings.Contains(evaled, `"locale":"ar","dir":"rtl"`) {
-		t.Errorf("the page heard %q", evaled)
-	}
-	// A language the app shows already tells the page nothing.
-	fw.ClearScripts()
-	App.SetLocale("ar")
-	onMain(func() {})
-	if s := strings.Join(fw.Scripts(), "\n"); strings.Contains(s, bridge.LocaleEvent) {
-		t.Errorf("the page heard %q", s)
-	}
-}
-
 // TestContentLocale checks that native UI follows the language the app
 // shows, painting again as it changes, and the user's region.
 func TestContentLocale(t *testing.T) {
@@ -615,7 +563,7 @@ func TestMissingTranslations(t *testing.T) {
 // uninstalling language packs at runtime via Catalog.Add, Catalog.Set, and
 // Catalog.Remove: App.Languages, App.Locale, native UI (both in-place
 // bindings and l10n overrides like mygo.find), role menus, platform texts,
-// webview pages, and OnLocaleChanged all update immediately without restart.
+// webview and OnLocaleChanged all update immediately without restart.
 func TestRuntimeLanguagePacks(t *testing.T) {
 	localeTest(t, nil, "zh-CN", "en-US")
 	cat, err := i18n.NewCatalog(fstest.MapFS{
@@ -644,10 +592,9 @@ func TestRuntimeLanguagePacks(t *testing.T) {
 
 	edit := &MenuItem{Role: RoleEditMenu, Submenu: []*MenuItem{{Role: RoleCopy}}}
 	menu := NewMenu([]*MenuItem{edit})
-	pw, fw := readyWindow(t, WindowOptions{})
+	pw, _ := testWindow(t, WindowOptions{})
 	pw.SetMenu(menu)
 	onMain(func() {})
-	fw.ClearScripts()
 
 	var shownGreeting, shownFind string
 	_, _, surf := contentWindow(t, func() {
@@ -689,13 +636,9 @@ func TestRuntimeLanguagePacks(t *testing.T) {
 	if got := platform.CurrentTexts().OK; got != "确定 v1" {
 		t.Errorf("after install: platform OK = %q, want 确定 v1", got)
 	}
-	if evaled := strings.Join(fw.Scripts(), "\n"); !strings.Contains(evaled, `"locale":"zh-Hans"`) {
-		t.Errorf("after install: page scripts = %q", evaled)
-	}
 
 	// 2. Update zh-Hans pack in place while zh-Hans is active: UI, menus, platform texts,
-	// pages, and OnLocaleChanged all refresh even though Locale() stays "zh-Hans".
-	fw.ClearScripts()
+	// and OnLocaleChanged all refresh even though Locale() stays "zh-Hans".
 	if err := cat.Set(fstest.MapFS{
 		"zh-Hans.json": {Data: []byte(`{
 			"greeting": "你好 v2",
@@ -718,9 +661,6 @@ func TestRuntimeLanguagePacks(t *testing.T) {
 	}
 	if got := platform.CurrentTexts().OK; got != "确定 v2" {
 		t.Errorf("after update: platform OK = %q, want 确定 v2", got)
-	}
-	if evaled := strings.Join(fw.Scripts(), "\n"); !strings.Contains(evaled, bridge.LocaleEvent) {
-		t.Errorf("after update: page did not hear locale event: %q", evaled)
 	}
 
 	// 3. Uninstall zh-Hans pack while active: falls back immediately to en.

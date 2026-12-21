@@ -309,7 +309,7 @@ func (n *nativeItem) toggle() {
 func activateItem(id, windowID int) {
 	b := theBackend
 	w := b.window(ptr(windowID))
-	if cmd, ok := editCommands[itemRoles[id]]; ok {
+	if _, ok := editCommands[itemRoles[id]]; ok {
 		if w == nil {
 			for _, x := range b.windows {
 				if !x.closed && !x.popover && gtkWindowIsActive(x.win) {
@@ -318,18 +318,8 @@ func activateItem(id, windowID int) {
 				}
 			}
 		}
-		var v *window
-		if w != nil {
-			v = w.focusedWebView()
-		}
-		switch {
-		case v != nil:
-			// The page of a web view in the content has the keyboard.
-			webkitWebViewExecuteEditingCommand(v.web, cs(cmd))
-		case w != nil && w.surface != nil:
+		if w != nil && w.surface != nil {
 			w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommand, Text: itemRoles[id]})
-		case w != nil:
-			webkitWebViewExecuteEditingCommand(w.web, cs(cmd))
 		}
 		return
 	}
@@ -817,7 +807,7 @@ func (n *nativeItem) update(it *platform.MenuItem) {
 // Those of a page keep the app's state: what a page would do is not known
 // before.
 func (w *window) enableEditItems() {
-	native := w.surface != nil && w.focusedWebView() == nil
+	native := w.surface != nil
 	for id, role := range itemRoles {
 		if !platform.EditCommands[role] {
 			continue
@@ -854,7 +844,6 @@ func (b *Backend) PopupMenu(m *platform.Menu, pw platform.Window, pos *platform.
 	if w == nil {
 		return // nowhere to show it
 	}
-	w = w.top()
 	owner := newOwner()
 	defer dropOwner(owner)
 	mb := &menuBuild{owner: owner, windowID: w.id}

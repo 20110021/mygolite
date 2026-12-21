@@ -351,16 +351,6 @@ func TestDismissPopups() int {
 	return len(theBackend.popups)
 }
 
-// TestSetDroppedFiles makes paths the files of the next drop on a window's
-// page, as if they had been dragged there.
-func TestSetDroppedFiles(handle uintptr, paths []string) {
-	for _, w := range theBackend.windows {
-		if w.win == handle {
-			w.dropped = paths
-		}
-	}
-}
-
 // TestDefaultURLHandler returns the id of the application GLib opens URLs
 // of scheme with, as xdg-open and GTK apps do.
 func TestDefaultURLHandler(scheme string) string {
@@ -787,30 +777,6 @@ func clickSurface(handle uintptr, x, y float64, button uint32) bool {
 	return pressButton(button, true) && pressButton(button, false)
 }
 
-// TestClickPage clicks (x, y), in DIPs, in the page of a window's web
-// view, through XTEST, as a user clicks it.
-func TestClickPage(handle uintptr, x, y float64) bool {
-	return clickPage(handle, x, y, 1)
-}
-
-// TestRightClickPage clicks (x, y) in a window's page with the secondary
-// button, as TestClickPage does with the primary.
-func TestRightClickPage(handle uintptr, x, y float64) bool {
-	return clickPage(handle, x, y, 3)
-}
-
-func clickPage(handle uintptr, x, y float64, button uint32) bool {
-	w := windowByHandle(handle)
-	if w == nil || w.surface != nil || w.web == 0 {
-		return false
-	}
-	sx, sy, ok := onScreen(w, w.web, x, y)
-	if !ok || !TestMovePointer(sx, sy) {
-		return false
-	}
-	return pressButton(button, true) && pressButton(button, false)
-}
-
 // TestSideButton clicks a mouse's back or forward button (buttons 8 and
 // 9) in a window showing native UI, through XTEST.
 func TestSideButton(handle uintptr, back bool) bool {
@@ -863,64 +829,6 @@ func TestHasRecentItem(path string) bool {
 
 // TestWindowTitle returns the title GTK gives a window.
 func TestWindowTitle(handle uintptr) string { return goStr(gtkWindowGetTitle(handle)) }
-
-// TestPinchSurface pinches a touchpad at (x, y), in DIPs, in a window
-// showing native UI, from 1 to scale: the begin, update and end of GDK's
-// pinch, which only Wayland makes and GTK 4 cannot be handed, go to the
-// content as GDK's own do.
-func TestPinchSurface(handle uintptr, x, y, scale float64) bool {
-	w := windowByHandle(handle)
-	if w == nil || w.surface == nil {
-		return false
-	}
-	for i, at := range []float64{1, scale, scale} {
-		phase := 1 // update
-		switch i {
-		case 0:
-			phase = 0 // begin
-		case 2:
-			phase = 2 // end
-		}
-		w.surface.pinchAt(phase, x, y, at, 0)
-	}
-	return true
-}
-
-// pageOf returns the window whose handle is handle, or with webView 0 or
-// more, its web view of that index.
-func pageOf(handle uintptr, webView int) *window {
-	w := windowByHandle(handle)
-	if w == nil || webView < 0 {
-		return w
-	}
-	if webView >= len(w.webViews) {
-		return nil
-	}
-	return w.webViews[webView]
-}
-
-// TestPageGestures reports whether a swipe navigates and a pinch magnifies
-// the page of a window, or with webView 0 or more, of its web view of that
-// index: the web view's enable-back-forward-navigation-gestures setting,
-// and whether its zoom gesture takes events. ok is false without that page.
-func TestPageGestures(handle uintptr, webView int) (swipe, pinch, ok bool) {
-	w := pageOf(handle, webView)
-	if w == nil || w.web == 0 {
-		return false, false, false
-	}
-	var phase func(c ptr) int32
-	g := zoomGesture(w.web)
-	if g == 0 || !bind(libGTK, &phase, "gtk_event_controller_get_propagation_phase") {
-		return false, false, false
-	}
-	var on int32 // gboolean
-	gObjectGetPtr(webkitWebViewGetSettings(w.web), cs("enable-back-forward-navigation-gestures"), unsafe.Pointer(&on), 0)
-	return on != 0, phase(g) != 0, true // GTK_PHASE_NONE
-}
-
-// TestPinchPage would pinch a touchpad over a page: GTK 4 takes no events
-// but the display's, so it reports false.
-func TestPinchPage(handle uintptr, webView int, x, y float64, scales []float64) bool { return false }
 
 // lastTray returns the tray icon made last, nil for none.
 func lastTray() *tray {
@@ -1011,163 +919,6 @@ func TestDecorations(handle uintptr) Decorations {
 	d.Room = [4]int{int(left), int(top), int(sw - left - float64(box.Width)), int(sh - top - float64(box.Height))}
 	d.Content = [2]int{int(content.Width), int(content.Height)}
 	return d
-}
-
-// pageMenu returns the context menu WebKitGTK shows over a page of ours, a
-// GtkPopoverMenu of a web view, or 0.
-func pageMenu() ptr {
-	var popoverMenuType func() uintptr
-	if !bind(libGTK, &popoverMenuType, "gtk_popover_menu_get_type") {
-		return 0
-	}
-	for web := range theBackend.byWebView {
-		for c := gtkWidgetGetFirstChild(web); c != 0; c = gtkWidgetGetNextSibling(c) {
-			if gTypeCheckInstanceIsA(c, popoverMenuType()) && gtkWidgetGetVisible(c) {
-				return c
-			}
-		}
-	}
-	return 0
-}
-
-// pageMenuItem is an item of a page's context menu, from its model.
-type pageMenuItem struct {
-	label, action string
-	target        ptr // GVariant, or 0
-	sep           bool
-}
-
-// pageMenuItems returns the items of a popover menu's model, "-" between
-// its sections.
-func pageMenuItems(menu ptr) []pageMenuItem {
-	var getModel func(p ptr) ptr
-	var nItems func(m ptr) int32
-	var attr func(m ptr, i int32, name *byte, typ ptr) ptr
-	var link func(m ptr, i int32, name *byte) ptr
-	var variantType func(s *byte) ptr
-	if !bind(libGTK, &getModel, "gtk_popover_menu_get_menu_model") || !bind(libGIO, &nItems, "g_menu_model_get_n_items") ||
-		!bind(libGIO, &attr, "g_menu_model_get_item_attribute_value") || !bind(libGIO, &link, "g_menu_model_get_item_link") ||
-		!bind(libGLib, &variantType, "g_variant_type_checked_") {
-		return nil
-	}
-	str := func(m ptr, i int32, name string) string {
-		v := attr(m, i, cs(name), variantType(cs("s")))
-		if v == 0 {
-			return ""
-		}
-		defer gVariantUnref(v)
-		return goStr(gVariantGetString(v, nil))
-	}
-	var items []pageMenuItem
-	var walk func(m ptr)
-	walk = func(m ptr) {
-		for i := range nItems(m) {
-			if section := link(m, i, cs("section")); section != 0 {
-				if len(items) > 0 && !items[len(items)-1].sep {
-					items = append(items, pageMenuItem{label: "-", sep: true})
-				}
-				walk(section)
-				gObjectUnref(section)
-				continue
-			}
-			items = append(items, pageMenuItem{label: withoutMnemonic(str(m, i, "label")), action: str(m, i, "action"),
-				target: attr(m, i, cs("target"), 0)})
-		}
-	}
-	walk(getModel(menu))
-	for len(items) > 0 && items[len(items)-1].sep {
-		items = items[:len(items)-1]
-	}
-	return items
-}
-
-// TestPageMenu returns the labels of the items of the context menu shown
-// over a page, without their mnemonics' underscores, "-" for separators,
-// and false when none is shown.
-func TestPageMenu() ([]string, bool) {
-	menu := pageMenu()
-	if menu == 0 {
-		return nil, false
-	}
-	labels := []string{}
-	for _, it := range pageMenuItems(menu) {
-		labels = append(labels, it.label)
-	}
-	return labels, true
-}
-
-// TestChoosePageMenuItem chooses the item labeled label (without its
-// mnemonic) of the context menu shown over a page, which closes it, and
-// reports whether it has one.
-func TestChoosePageMenuItem(label string) bool {
-	menu := pageMenu()
-	if menu == 0 {
-		return false
-	}
-	var activate func(w ptr, name *byte, target ptr) bool
-	if !bind(libGTK, &activate, "gtk_widget_activate_action_variant") {
-		return false
-	}
-	for _, it := range pageMenuItems(menu) {
-		if !it.sep && it.label == label && it.action != "" {
-			activate(menu, cs(it.action), it.target)
-			gtkPopoverPopdown(menu)
-			return true
-		}
-	}
-	return false
-}
-
-// TestDismissPageMenu closes the context menu shown over a page, if one is.
-func TestDismissPageMenu() {
-	if menu := pageMenu(); menu != 0 {
-		gtkPopoverPopdown(menu)
-	}
-}
-
-// TestBackgroundThrottlingOff reports whether the page of a window, or of
-// its first web view, has every background throttling feature WebKitGTK
-// has turned off, and how many it has.
-func TestBackgroundThrottlingOff(handle uintptr, webView bool) (off bool, features int) {
-	w := windowByHandle(handle)
-	if w == nil {
-		return false, 0
-	}
-	web := w.web
-	if webView {
-		if len(w.webViews) == 0 {
-			return false, 0
-		}
-		web = w.webViews[0].web
-	}
-	if web == 0 {
-		return false, 0
-	}
-	var enabled func(settings, f ptr) bool
-	if !bind(libWebKit, &enabled, "webkit_settings_get_feature_enabled") {
-		return false, 0
-	}
-	settings := webkitWebViewGetSettings(web)
-	off = true
-	eachBackgroundFeature(func(f ptr) {
-		features++
-		off = off && !enabled(settings, f)
-	})
-	return off, features
-}
-
-// TestMockCaptureDevices turns on a window's MediaStream and WebKit's
-// mock camera and microphone, which getUserMedia() captures without
-// devices, for the pages it loads from then on.
-func TestMockCaptureDevices(handle uintptr) bool {
-	w := windowByHandle(handle)
-	if w == nil || w.web == 0 {
-		return false
-	}
-	settings := webkitWebViewGetSettings(w.web)
-	gObjectSetBool(settings, cs("enable-media-stream"), true, 0)
-	gObjectSetBool(settings, cs("enable-mock-capture-devices"), true, 0)
-	return true
 }
 
 // TitleBarStyle is how GTK styles the title buttons of a header bar.
@@ -1646,4 +1397,22 @@ func TestTitleBarCompositor(handle uintptr) TitleBarCompositor {
 		c.Capabilities, c.Known = gdkToplevelGetCapabilities(s), true
 	}
 	return c
+}
+
+func TestPinchSurface(handle uintptr, x, y, scale float64) bool {
+	w := windowByHandle(handle)
+	if w == nil || w.surface == nil {
+		return false
+	}
+	for i, at := range []float64{1, scale, scale} {
+		phase := 1 // update
+		switch i {
+		case 0:
+			phase = 0 // begin
+		case 2:
+			phase = 2 // end
+		}
+		w.surface.pinchAt(phase, x, y, at, 0)
+	}
+	return true
 }

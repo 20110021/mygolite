@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -29,12 +28,6 @@ func TestDragRegionMovesWindow(t *testing.T) {
 		{"frameless", mygo.WindowOptions{Frameless: true}},
 	} {
 		c.opts.X, c.opts.Y, c.opts.Width, c.opts.Height = 120, 120, 420, 260
-		t.Run(c.name+"/page", func(t *testing.T) {
-			w := newWindow(t, c.opts)
-			w.Page().LoadHTML(`<body style="margin:0"><div id="bar" style="--app-region:drag;height:40px" onmousedown="window.presses=(window.presses||0)+1"></div></body>`, "")
-			waitFor(t, w, "document.getElementById('bar')")
-			dragRegion(t, w, func(n int) { waitFor(t, w, fmt.Sprintf("window.presses === %d", n)) })
-		})
 		t.Run(c.name+"/native UI", func(t *testing.T) {
 			var frames atomic.Int32
 			opts := c.opts

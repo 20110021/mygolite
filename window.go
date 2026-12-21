@@ -1,23 +1,15 @@
 package mygo
 
 import (
-	"cmp"
-	"context"
 	"errors"
 	"fmt"
-	"image/color"
-	"log"
 	"math"
-	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/surface"
@@ -37,7 +29,7 @@ const (
 	TitleBarHiddenInset TitleBarStyle = "hiddenInset"
 )
 
-// DevTools selects whether the web inspector is available.
+// DevTools selects whether the native inspector is available.
 type DevTools int
 
 // DevTools modes.
@@ -66,18 +58,12 @@ type WindowOptions struct {
 	// the app's others, which ios.multipleWindows in mygo.json allows. Elsewhere
 	// it's a window as any: on a phone or Android, over the one before.
 	OwnScene bool
-	// Title of the window. Defaults to the application name. The title
-	// follows the page's <title> unless an OnPageTitleUpdated listener
-	// prevents it.
+	// Title of the window. Defaults to the application name.
 	Title string
-	// URL is loaded right after the window is created. "/" and other URLs
-	// without a scheme are pages of the app's frontend (see LoadURL).
-	// Page.SessionState, when set, takes its place.
-	URL string
 
 	// Width and Height of the window in DIPs (default 800x600).
 	Width, Height int
-	// UseContentSize makes Width and Height describe the page area instead
+	// UseContentSize makes Width and Height describe the content area instead
 	// of the whole window.
 	UseContentSize bool
 	// X and Y of the top-left corner. The window is centered when both are
@@ -88,48 +74,27 @@ type WindowOptions struct {
 	// ignored. Nil keeps the rule of X and Y.
 	Position *Point
 	// MinWidth, MinHeight, MaxWidth and MaxHeight limit the window's size,
-	// or the page area's with UseContentSize; 0 means no limit.
+	// or the content area's with UseContentSize; 0 means no limit.
 	MinWidth, MinHeight int
 	MaxWidth, MaxHeight int
-	// FitContent sizes the page area to its page's content, and follows
-	// it as it changes, as FlyoutOptions.FitContent sizes a flyout: a
-	// panel showing a launcher's results, say. Width and Height are its
-	// size until the page tells its own. MinWidth, MinHeight, MaxWidth
-	// and MaxHeight bound it, and the work area of its display. It changes
-	// only when the content's size does, and only in the dimension that
-	// changed, so a size the user gives a resizable window holds until
-	// then, and not while the window is maximized or in full screen.
-	// Native UI (Content) does not fit.
-	FitContent bool
 
 	// Hidden creates the window without showing it. Call Show, typically
-	// from OnReadyToShow, to avoid a blank window while the page loads.
+	// from OnReadyToShow, after the first frame.
 	Hidden bool
 	// ConsumeActivationClick consumes the click that makes a non-key
 	// window key, without sending the press to its content (macOS,
-	// Windows). It applies to the page, native UI and embedded WebViews;
-	// system window controls keep their own behavior, while custom
-	// title-bar drag regions (`--app-region: drag`, `ui.Element.DragWindow`)
-	// require the window to be active first. On Windows, a regular
-	// WebView2 page (without Content) disables its child control while
-	// inactive so the activation click reaches the host window, which
-	// also prevents wheel scrolling, hover and file drops on that page
-	// until the window is active; native UI and embedded WebViews keep
-	// all three while inactive. By default the activation click also
-	// reaches the content. Other platforms ignore it.
+	// Windows). System window controls keep their own behavior.
 	ConsumeActivationClick bool
 	// Frameless removes the title bar and window chrome. Mark draggable
-	// areas with the CSS `--app-region: drag`.
+	// areas with ui.Element.DragWindow.
 	Frameless bool
 	// TitleBarStyle hides the title bar but keeps the window controls, so
 	// the page fills the window and draws its own title bar under them:
 	// the traffic lights on macOS, and minimize, maximize and close at the
 	// top corner on Linux and Windows. On Linux they are GTK's own title
 	// buttons, and the desktop's button layout decides which show and on
-	// which side, possibly none. Pages keep clear of them with the
-	// --mygo-titlebar-* CSS variables and drag the window by their title
-	// bar with --app-region: drag, as in a frameless window; native UI
-	// with ui.Context.TitleBar and ui.Element.DragWindow.
+	// which side, possibly none. Use ui.Context.TitleBar to keep clear of
+	// them and ui.Element.DragWindow to make a region draggable.
 	TitleBarStyle TitleBarStyle
 	// TrafficLightPosition moves the window controls of a window with a
 	// hidden title bar (macOS): the top-left corner of the close button
@@ -145,10 +110,9 @@ type WindowOptions struct {
 	// HideWindowButtons hides the window controls of a window with a hidden
 	// title bar (TitleBarStyle), which keeps the rest of it: the shadow,
 	// the rounded corners and the resizing edges, the top one included,
-	// which a Frameless window lacks on Windows. The page or the view draws
+	// which a Frameless window lacks on Windows. The view draws
 	// its own controls, anywhere, and calls Minimize, Maximize, Unmaximize
-	// and Close; the --mygo-titlebar-* CSS variables and
-	// ui.Context.TitleBar are then zero.
+	// and Close. ui.Context.TitleBar is then zero.
 	HideWindowButtons bool
 	DisableResize     bool
 	DisableMove       bool
@@ -250,8 +214,7 @@ type WindowOptions struct {
 	// the keyboard back when the panel hides.
 	Panel bool
 
-	// Page configures the window's web page.
-	Page PageOptions
+	DevTools DevTools
 
 	// StateKey remembers the window's position, size, and maximized and
 	// full screen state under this key, in window-state.json in
@@ -263,10 +226,7 @@ type WindowOptions struct {
 	// App.ClearWindowStates forgets them.
 	StateKey string
 
-	// Content makes the window show a user interface MyGo draws itself,
-	// on the GPU where it can, instead of a web page: create it with
-	// package ui. The window then has no page (Window.Page is nil): URL
-	// and Page are ignored.
+	// Content makes the window show a user interface MyGo draws itself.
 	//
 	// The view first runs once NewWindow returned, so that it can use the
 	// window NewWindow returns, kept in a variable:
@@ -385,48 +345,23 @@ type Window struct {
 	// fit sizes a window that takes its page's size (FitContent), nil
 	// for others. Main thread only.
 	fit *fitContent
-	// host is the window a web view is in, for the page of a web view
-	// (webView); webViews are the pages of a window's web views, guarded
-	// by the lock of windows.
-	host     *Window
-	webView  *WebView
-	webViews []*Window
-	// pg is the window's page, which Page returns unless the window shows
-	// native UI.
-	pg *Page
 	// content tells that the window shows WindowOptions.Content, which
 	// the window hands to its surface as it attaches it and keeps no
 	// reference to: the Content's view, and all it reaches, stays only as
 	// long as the window is open (#1281). conn connects it to the native
-	// surface (main thread only). devTools tells that PageOptions.DevTools
-	// turned the developer tools on: the web inspector, or the inspector
+	// surface (main thread only). devTools tells that WindowOptions.DevTools
+	// turned the developer tools on: the native inspector, or the inspector
 	// of the Content.
 	content      bool
 	conn         *surface.Conn
 	devTools     bool
 	invalidating atomic.Bool
-	// userScripts are the scripts the window's pages run at document
-	// start: the bridge, the preferences and the preload script. Main
-	// thread only.
-	userScripts []platform.UserScript
-	// secret starts every message of the bridge in this window's pages.
-	// Only the bridge knows it, so messages posted from elsewhere (an
-	// iframe of another origin) are ignored.
-	secret string
-	// preload is PageOptions.PreloadScript, which the scripts of the pages
-	// loaded later keep (pageScripts), in their iframes too with
-	// preloadAllFrames.
-	preload          string
-	preloadAllFrames bool
 
 	// native is only accessed on the main thread; nil once destroyed.
 	native    platform.Window
 	destroyed atomic.Bool
 	shown     bool
 	readyShow bool
-	// loads counts the loads the app asked the page for, so that a failed
-	// load knows whether its listeners started another. Main thread only.
-	loads int
 	// showLater tells that NewWindow left showing the window of native UI
 	// to the main loop's next turn (settleShow), and framing that its
 	// content draws a frame. Main thread only.
@@ -456,136 +391,22 @@ type Window struct {
 	// Main thread only.
 	devSlot int
 
-	// trusted reports whether the current page may call bound methods.
-	// Main thread only.
-	trusted        bool
-	trustedOrigins []string
-	// untrusted is PageOptions.Untrusted; origin is the origin of its
-	// current page. Main thread only.
-	untrusted bool
-	origin    string
-	// html is the document LoadHTML loaded, while it is the page's or
-	// about to be. Main thread only.
-	html *htmlDocument
-
-	mu                 sync.Mutex
-	openHandler        func(WindowOpenRequest) *WindowOptions
-	permissionHandler  func(PermissionRequest) bool
-	authHandler        func(AuthRequest) AuthResponse
-	certificateHandler func(CertificateError) bool
-	clientCertHandler  func(ClientCertificateRequest) ClientCertificateResponse
-	pageCtx            context.Context
-	pageCancel         context.CancelFunc
-	// channels are those of the current page, by the page's id for them.
-	channels map[int64]*channel
-	// closedEarly holds the channels the current page closed before
-	// their calls made them, with the page's token.
-	closedEarly map[int64]string
-	// sourceStates holds the page-to-Go streams of the current page: its
-	// state, which the sources' hook registers. It is opaque so a window
-	// without sources names none of their types.
-	sourceStates any
-	// cancels are the calls of the current page that it may cancel, by
-	// the page's id for them, with the page's token.
-	cancels map[int64]pageCancel
-	// ran holds the ids of the calls of the current page that ran and
-	// are over, oldest first: a cancel that comes after their reply left
-	// finds them here, and is dropped.
-	ran []int64
-	// canceledEarly holds the calls the current page canceled before
-	// their calls made them, with the page's token.
-	canceledEarly map[int64]string
-
-	outMu    sync.Mutex
-	outbox   []message
-	flushing bool
-	// held keeps events until the page's DOM is ready, so events sent right
-	// after creating a window or during a navigation are not lost.
-	held     []message
-	domReady bool
-
-	onClose            listeners[func(*CloseEvent)]
-	onClosed           listeners[func()]
-	onFocus            listeners[func()]
-	onBlur             listeners[func()]
-	onShow             listeners[func()]
-	onHide             listeners[func()]
-	onReadyToShow      listeners[func()]
-	onResize           listeners[func()]
-	onFileDrop         listeners[func(*FileDropEvent)]
-	onWillDownload     listeners[func(*DownloadEvent)]
-	onDownloadDone     listeners[func(*Download)]
-	onMove             listeners[func()]
-	onMaximize         listeners[func()]
-	onUnmaximize       listeners[func()]
-	onMinimize         listeners[func()]
-	onRestore          listeners[func()]
-	onEnterFullScreen  listeners[func()]
-	onLeaveFullScreen  listeners[func()]
-	onPageTitleUpdated listeners[func(*TitleEvent)]
-	onWillNavigate     listeners[func(*NavigateEvent)]
-	onDidNavigate      listeners[func(string)]
-	onDOMReady         listeners[func()]
-	onDidFinishLoad    listeners[func()]
-	onDidFailLoad      listeners[func(*LoadError)]
-	onRenderGone       listeners[func(string)]
-
-	// themeColor is the page's theme color, as its bridge told it, and
-	// hasThemeColor whether it has one. themeColorPending is set from a
-	// navigation's commit until the new page tells its color, which it
-	// does by the time its DOM is ready; a page without the bridge (an
-	// image) never does, and has none once it loaded. Main thread only.
-	themeColor          platform.Color
-	hasThemeColor       bool
-	themeColorPending   bool
-	onThemeColorChanged listeners[func(color.NRGBA, bool)]
-
-	// audible is what the backend last told of the page's sound
-	// (AudibleChanged), so that listeners hear only changes. Main thread
-	// only.
-	audible          bool
-	onAudibleChanged listeners[func(bool)]
-
-	// contextTarget is what the bridge recorded of the page's latest
-	// contextmenu event, until a context menu opens; shownContextMenu
-	// the menu shown last, whose items' Click is found by their weak IDs
-	// once chosen (context_menu.go). Main thread only.
-	contextTarget    *contextTarget
-	shownContextMenu *Menu
-	onContextMenu    listeners[func(*ContextMenuEvent)]
-	onFileChooser    listeners[func(*FileChooser)]
-	inFileChooser    bool // main thread only: inside handleFileChooser
-	// capture is what the backend last told of the page's capture of
-	// each CaptureKind (CaptureStateChanged), so that listeners hear only
-	// changes. Main thread only.
-	capture               [CaptureDisplay + 1]platform.CaptureState
-	onCaptureStateChanged listeners[func(CaptureKind, CaptureState)]
-}
-
-// LoadError describes a failed page load.
-type LoadError struct {
-	URL         string
-	Code        int
-	Description string
-}
-
-func (e *LoadError) Error() string {
-	return fmt.Sprintf("mygo: failed to load %s: %s (%d)", e.URL, e.Description, e.Code)
-}
-
-// WindowOpenRequest describes a window.open() call or a click on a
-// target="_blank" link.
-type WindowOpenRequest struct {
-	URL       string
-	FrameName string
-	// Width and Height requested through window.open() features; 0 when
-	// not specified.
-	Width, Height int
-	// UserInitiated is true when a user's gesture opened the window: a
-	// click on the link, or a click or key press whose handler called
-	// window.open(). It is false for a window a script opened on its own,
-	// as a pop-up from a timer or at load, which a handler may refuse.
-	UserInitiated bool
+	onClose           listeners[func(*CloseEvent)]
+	onClosed          listeners[func()]
+	onFocus           listeners[func()]
+	onBlur            listeners[func()]
+	onShow            listeners[func()]
+	onHide            listeners[func()]
+	onReadyToShow     listeners[func()]
+	onResize          listeners[func()]
+	onFileDrop        listeners[func(*FileDropEvent)]
+	onMove            listeners[func()]
+	onMaximize        listeners[func()]
+	onUnmaximize      listeners[func()]
+	onMinimize        listeners[func()]
+	onRestore         listeners[func()]
+	onEnterFullScreen listeners[func()]
+	onLeaveFullScreen listeners[func()]
 }
 
 var windows struct {
@@ -626,7 +447,7 @@ func createWindow(caller string, opts WindowOptions, bg, tint *background, flyou
 	}
 	var w *Window
 	onMain(func() {
-		w = newWindow(opts, bg, tint, 0, flyout)
+		w = newWindow(opts, bg, tint, flyout)
 		if !main {
 			// Called from another goroutine, NewWindow returns while the
 			// main thread goes on drawing: the window of native UI shows
@@ -637,7 +458,6 @@ func createWindow(caller string, opts WindowOptions, bg, tint *background, flyou
 	if w == nil {
 		// The event loop has already stopped.
 		w = &Window{}
-		w.pg = &Page{w}
 		w.destroyed.Store(true)
 	}
 	return w
@@ -683,7 +503,7 @@ func (w *Window) vibrancyTintColor() *platform.Color {
 // updateBackgrounds gives windows with a light and a dark background the
 // one of the current appearance. Main thread only.
 func updateBackgrounds() {
-	for _, w := range pageWindows() {
+	for _, w := range Windows() {
 		if bg := w.background; w.native != nil && bg != nil && bg.light != bg.dark {
 			w.native.SetBackgroundColor(*w.backgroundColor())
 		}
@@ -693,24 +513,17 @@ func updateBackgrounds() {
 	}
 }
 
-func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout *flyoutOptions) *Window {
+func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) *Window {
 	windows.Lock()
 	windows.nextID++
 	id := windows.nextID
 	windows.Unlock()
 
-	w := &Window{id: id, parent: opts.Parent, trustedOrigins: opts.Page.TrustedOrigins, untrusted: opts.Page.Untrusted, secret: randomText(), stateKey: opts.StateKey, background: bg, vibrancyTint: tint, content: opts.Content != nil, panel: opts.Panel && flyout == nil, active: true, cornerRadius: opts.CornerRadius, transparent: opts.Transparent, frameless: opts.Frameless}
-	w.pg = &Page{w}
+	w := &Window{id: id, parent: opts.Parent, stateKey: opts.StateKey, background: bg, vibrancyTint: tint, content: opts.Content != nil, panel: opts.Panel && flyout == nil, active: true, cornerRadius: opts.CornerRadius, transparent: opts.Transparent, frameless: opts.Frameless}
 	if flyout != nil {
 		w.fit = flyout.fit
-	} else if opts.Content == nil && opts.FitContent {
-		w.fit = &fitContent{
-			min: platform.Size{Width: opts.MinWidth, Height: opts.MinHeight},
-			max: platform.Size{Width: opts.MaxWidth, Height: opts.MaxHeight},
-		}
 	}
 	w.hiddenTitleBar = !opts.Frameless && (opts.TitleBarStyle == TitleBarHidden || opts.TitleBarStyle == TitleBarHiddenInset)
-	w.resetPage()
 	popts := w.platformOptions(&opts)
 	popts.BackgroundColor = w.backgroundColor()
 	popts.Surface = opts.Content != nil
@@ -719,7 +532,6 @@ func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout 
 		// Backends keep transparent windows clear; so do theme changes.
 		w.background = nil
 	}
-	popts.Native = native
 	if flyout != nil {
 		w.flyout = flyout.flyout
 		if t := flyout.tray; t != nil {
@@ -737,20 +549,11 @@ func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout 
 	if w.stateKey != "" {
 		restoreWindowState(w.stateKey, popts)
 	} else {
-		w.restoreDevWindow(popts, native)
+		w.restoreDevWindow(popts, 0)
 	}
 	w.title = popts.Title
-	if s := opts.Page.Session; s != nil && opts.Content == nil {
-		store, err := s.attach()
-		if err != nil {
-			panic(fmt.Sprintf("mygo: cannot create window: %v", err))
-		}
-		w.joinSession(s)
-		popts.DataStore = store
-	}
 	nw, err := backend().NewWindow(popts, &windowHandler{w})
 	if err != nil {
-		w.detachSession()
 		panic(fmt.Sprintf("mygo: cannot create window: %v", err))
 	}
 	w.native = nw
@@ -768,8 +571,6 @@ func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout 
 	}
 	if w.content {
 		w.attachContent(opts.Content)
-	} else {
-		startContentRules(nw, opts.Page.ContentRules)
 	}
 
 	windows.Lock()
@@ -777,9 +578,6 @@ func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout 
 	windows.Unlock()
 
 	fire1(&App.onWindowCreated, w)
-	if !w.content {
-		w.loadPage(opts.Page.SessionState, opts.URL)
-	}
 	switch {
 	case opts.Hidden:
 	case w.content:
@@ -800,58 +598,44 @@ func newWindow(opts WindowOptions, bg, tint *background, native uintptr, flyout 
 }
 
 func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
-	po := o.Page
 	x, y, center := o.X, o.Y, o.X == 0 && o.Y == 0
 	if o.Position != nil {
 		x, y, center = o.Position.X, o.Position.Y, false
 	}
 	p := &platform.WindowOptions{
-		Title:             o.Title,
-		X:                 x,
-		Y:                 y,
-		Width:             or(o.Width, 800),
-		Height:            or(o.Height, 600),
-		Center:            center,
-		UseContentSize:    o.UseContentSize,
-		MinSize:           platform.Size{Width: o.MinWidth, Height: o.MinHeight},
-		MaxSize:           platform.Size{Width: o.MaxWidth, Height: o.MaxHeight},
-		Resizable:         !o.DisableResize,
-		Movable:           !o.DisableMove,
-		Minimizable:       !o.DisableMinimize,
-		Maximizable:       !o.DisableMaximize,
-		Closable:          !o.DisableClose,
-		Focusable:         !o.DisableFocus,
-		Fullscreenable:    !o.DisableFullScreen,
-		AlwaysOnTop:       o.AlwaysOnTop,
-		FullScreen:        o.FullScreen,
-		Maximized:         o.Maximized,
-		SkipTaskbar:       o.SkipTaskbar,
-		AutoHideMenu:      o.AutoHideMenuBar,
-		HasShadow:         !o.DisableShadow,
-		Frameless:         o.Frameless,
-		Transparent:       o.Transparent,
-		TitleBarStyle:     string(o.TitleBarStyle),
-		TitleBarHeight:    max(o.TitleBarHeight, 0),
-		HideWindowButtons: o.HideWindowButtons,
-		Vibrancy:          string(o.Vibrancy),
-		VibrancyTint:      w.vibrancyTintColor(),
-		CornerRadius:      max(o.CornerRadius, 0),
-		Opacity:           o.Opacity,
-		Modal:             o.Modal,
-		UserAgent:         po.UserAgent,
-		UserAgentSuffix:   strings.TrimSpace(po.UserAgentSuffix),
-		Zoom:              po.ZoomFactor,
-		// Tab reaches every control, as desktop apps do, unless the app
-		// asked for Safari's behavior.
-		TabFocusesLinks:        !po.SafariTabFocus,
-		NoBackgroundThrottling: po.BackgroundThrottling == ThrottlingOff,
-		Autoplay:               po.Autoplay == AutoplayAllow,
-		SwipeNavigation:        po.SwipeNavigation,
-		PinchZoom:              po.PinchZoom,
-		ZoomControl:            po.ZoomControl,
-		Schemes:                Protocol.schemes(),
+		Title:                  o.Title,
+		X:                      x,
+		Y:                      y,
+		Width:                  or(o.Width, 800),
+		Height:                 or(o.Height, 600),
+		Center:                 center,
+		UseContentSize:         o.UseContentSize,
+		MinSize:                platform.Size{Width: o.MinWidth, Height: o.MinHeight},
+		MaxSize:                platform.Size{Width: o.MaxWidth, Height: o.MaxHeight},
+		Resizable:              !o.DisableResize,
+		Movable:                !o.DisableMove,
+		Minimizable:            !o.DisableMinimize,
+		Maximizable:            !o.DisableMaximize,
+		Closable:               !o.DisableClose,
+		Focusable:              !o.DisableFocus,
+		Fullscreenable:         !o.DisableFullScreen,
+		AlwaysOnTop:            o.AlwaysOnTop,
+		FullScreen:             o.FullScreen,
+		Maximized:              o.Maximized,
+		SkipTaskbar:            o.SkipTaskbar,
+		AutoHideMenu:           o.AutoHideMenuBar,
+		HasShadow:              !o.DisableShadow,
+		Frameless:              o.Frameless,
+		Transparent:            o.Transparent,
+		TitleBarStyle:          string(o.TitleBarStyle),
+		TitleBarHeight:         max(o.TitleBarHeight, 0),
+		HideWindowButtons:      o.HideWindowButtons,
+		Vibrancy:               string(o.Vibrancy),
+		VibrancyTint:           w.vibrancyTintColor(),
+		CornerRadius:           max(o.CornerRadius, 0),
+		Opacity:                o.Opacity,
+		Modal:                  o.Modal,
 		Panel:                  o.Panel,
-		PictureInPicture:       po.PictureInPicture,
 		ConsumeActivationClick: o.ConsumeActivationClick,
 	}
 	if o.Panel {
@@ -864,10 +648,7 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 	if p.Opacity <= 0 || p.Opacity > 1 {
 		p.Opacity = 1
 	}
-	if p.Zoom <= 0 {
-		p.Zoom = 1
-	}
-	switch po.DevTools {
+	switch o.DevTools {
 	case DevToolsEnabled:
 		p.DevTools = true
 	case DevToolsAuto:
@@ -883,14 +664,6 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 			p.X, p.Y = overFlyout(o.Parent.native.Bounds(), platform.Size{Width: p.Width, Height: p.Height})
 		}
 	}
-	w.preload, w.preloadAllFrames = po.PreloadScript, po.PreloadAllFrames
-	if w.fit != nil {
-		w.fit.zoom = p.Zoom
-	}
-	p.UserScripts = w.pageScripts()
-	// Kept to replace the preferences' and the locale's (sendPreferences,
-	// pagesLocaleChanged).
-	w.userScripts = p.UserScripts
 	return p
 }
 
@@ -905,13 +678,6 @@ func overFlyout(bounds platform.Rect, size platform.Size) (x, y int) {
 		r.Y = max(min(r.Y, wa.Y+wa.Height-r.Height), wa.Y)
 	}
 	return r.X, r.Y
-}
-
-func jsPlatform() string {
-	if runtime.GOOS == "windows" {
-		return "win32"
-	}
-	return runtime.GOOS
 }
 
 func or[T comparable](v, fallback T) T {
@@ -974,8 +740,7 @@ func WindowByID(id int) *Window {
 	return nil
 }
 
-// ID returns the unique id of the window. The page sees it as
-// window.mygo.windowId.
+// ID returns the unique id of the window.
 func (w *Window) ID() int { return w.id }
 
 // IsDestroyed reports whether the window has been closed.
@@ -1036,35 +801,6 @@ func (w *Window) close() bool {
 	}
 	w.destroy()
 	return true
-}
-
-// pageSessions are the sessions of the pages that use one other than
-// the default session (PageOptions.Session), while they do. Window has no
-// field of them: a type a Window's fields reach would keep its exported
-// methods in every app, as Window's own (the linker keeps those of the
-// types reflection may reach). Main thread only.
-var pageSessions map[*Window]*Session
-
-// joinSession records that the page uses s, which attach counted. Main
-// thread only.
-func (w *Window) joinSession(s *Session) {
-	if pageSessions == nil {
-		pageSessions = map[*Window]*Session{}
-	}
-	pageSessions[w] = s
-}
-
-// pageSession returns the session of the page, nil for the default one.
-// Main thread only.
-func (w *Window) pageSession() *Session { return pageSessions[w] }
-
-// detachSession lets the page's session go, whose store an ephemeral
-// session drops with its last page. Main thread only.
-func (w *Window) detachSession() {
-	if s := pageSessions[w]; s != nil {
-		delete(pageSessions, w)
-		s.detach()
-	}
 }
 
 // Destroy closes the window without emitting OnClose.
@@ -1309,13 +1045,13 @@ func (w *Window) Bounds() Rectangle {
 	return get(w, func(n platform.Window) Rectangle { return Rectangle(n.Bounds()) })
 }
 
-// SetContentBounds moves and resizes the window so the page area has the
+// SetContentBounds moves and resizes the window so the content area has the
 // given bounds.
 func (w *Window) SetContentBounds(r Rectangle) {
 	w.do(func(n platform.Window) { n.SetContentBounds(platform.Rect(r)) })
 }
 
-// ContentBounds returns the bounds of the page area.
+// ContentBounds returns the bounds of the content area.
 func (w *Window) ContentBounds() Rectangle {
 	return get(w, func(n platform.Window) Rectangle { return Rectangle(n.ContentBounds()) })
 }
@@ -1338,13 +1074,12 @@ func (w *Window) Size() (width, height int) {
 	return b.Width, b.Height
 }
 
-// SetContentSize resizes the window so the page area has the given size,
-// in the window's DIPs. A zoom does not change them: a page zoomed by z
-// (Page.SetZoomFactor), or native UI (ui's Context.SetZoom), lays out in
+// SetContentSize resizes the window so the content area has the given size,
+// in the window's DIPs. A zoom does not change them: native UI zoomed by z (ui.Context.SetZoom) lays out in
 // width/z × height/z of its own. Multiply a size the view needs by the
 // zoom:
 //
-//	z := c.Zoom() // in native UI; Page.ZoomFactor for a page
+//	z := c.Zoom()
 //	win.SetContentSize(int(math.Ceil(float64(320*z))), int(math.Ceil(float64(400*z))))
 func (w *Window) SetContentSize(width, height int) {
 	w.do(func(n platform.Window) {
@@ -1357,7 +1092,7 @@ func (w *Window) SetContentSize(width, height int) {
 	})
 }
 
-// ContentSize returns the size of the page area, in the window's DIPs:
+// ContentSize returns the size of the content area, in the window's DIPs:
 // a view zoomed by z sees it divided by z, as ui's Context.Size returns it.
 func (w *Window) ContentSize() (width, height int) {
 	b := w.ContentBounds()
@@ -1761,573 +1496,15 @@ func (w *Window) SetAutoHideMenuBar(v bool) {
 // Linux and HWND on Windows.
 func (w *Window) NativeHandle() uintptr { return get(w, platform.Window.Handle) }
 
-// LoadURL navigates the page to url. A URL without a scheme, such as "/" or
-// "/settings?tab=1", is a page of the app's frontend: the dev server at
-// devUrl during `mygo dev`, the frontend built into the app otherwise (see
-// SetFrontend). Besides http(s) URLs, schemes registered with
-// Protocol.Handle can be used.
-func (p *Page) LoadURL(rawURL string) error {
-	if p.w.content {
-		return errNoPage
-	}
-	resolved, err := resolveURL(rawURL)
-	if err != nil {
-		return err
-	}
-	p.w.page(func(n platform.Window) {
-		p.w.html = nil
-		p.w.loads++
-		n.LoadURL(resolved)
-	})
-	return nil
-}
-
-// LoadFile loads a local HTML file. Relative paths are resolved against the
-// working directory, then against the directory of the executable (and the
-// Resources directory of a macOS app bundle).
-func (p *Page) LoadFile(path string) error {
-	if p.w.content {
-		return errNoPage
-	}
-	abs, err := resolveFile(path)
-	if err != nil {
-		return err
-	}
-	p.w.page(func(n platform.Window) {
-		p.w.html = nil
-		p.w.loads++
-		n.LoadFile(abs, filepath.Dir(abs))
-	})
-	return nil
-}
-
-func resolveFile(path string) (string, error) {
-	if filepath.IsAbs(path) {
-		if _, err := os.Stat(path); err != nil {
-			return "", err
-		}
-		return path, nil
-	}
-	candidates := []string{}
-	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(wd, path))
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates, filepath.Join(dir, path), filepath.Join(dir, "..", "Resources", path))
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c, nil
-		}
-	}
-	return "", fmt.Errorf("mygo: file %q not found", path)
-}
-
-// isTrusted reports whether a page at rawURL may call bound methods.
-func (w *Window) isTrusted(rawURL string) bool {
-	u, err := url.Parse(rawURL)
-	if err != nil || w.untrusted {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	switch {
-	case scheme == "about" || scheme == "file" || scheme == frontendScheme:
-		return true
-	case Protocol.IsHandled(scheme):
-		return true
-	}
-	origin := scheme + "://" + strings.ToLower(u.Host)
-	if isDevOrigin(origin) {
-		return true
-	}
-	for _, o := range w.trustedOrigins {
-		if o == "*" || strings.EqualFold(strings.TrimSuffix(o, "/"), origin) {
-			return true
-		}
-	}
-	if IsDev() && (scheme == "http" || scheme == "https") {
-		switch u.Hostname() {
-		case "localhost", "127.0.0.1", "::1":
-			return true
-		}
-	}
-	return false
-}
-
-// LoadHTML loads an HTML string. Relative URLs in it resolve against
-// baseURL, which may be empty, and the page is at baseURL, or about:blank.
-// Reloading the page, with Reload or from the page, loads html again.
-func (p *Page) LoadHTML(html, baseURL string) {
-	p.w.page(func(n platform.Window) { p.w.loadHTML(n, html, baseURL) })
-}
-
-// htmlDocument is a document LoadHTML loaded.
-type htmlDocument struct {
-	html, baseURL string
-	// shown is set once the page committed it.
-	shown bool
-}
-
-// loadHTML loads html into the page and remembers it for its reloads: web
-// views reload the page's URL instead, the base URL or a blank page. Main
-// thread only.
-func (w *Window) loadHTML(n platform.Window, html, baseURL string) {
-	w.html = &htmlDocument{html: html, baseURL: baseURL}
-	w.loads++
-	n.LoadHTML(html, baseURL)
-}
-
-// isAt reports whether url, which the page committed, is the document's,
-// fragments aside.
-func (d *htmlDocument) isAt(url string) bool {
-	base := d.baseURL
-	if base == "" {
-		base = "about:blank"
-	}
-	trim := func(u string) string {
-		u, _, _ = strings.Cut(u, "#")
-		return strings.TrimSuffix(u, "/")
-	}
-	return trim(url) == trim(base)
-}
-
-// Reload reloads the page.
-func (p *Page) Reload() { p.w.page(func(n platform.Window) { p.w.loads++; n.Reload(false) }) }
-
-// ReloadIgnoringCache reloads the page bypassing the cache.
-func (p *Page) ReloadIgnoringCache() {
-	p.w.page(func(n platform.Window) { p.w.loads++; n.Reload(true) })
-}
-
-// Stop stops loading the page.
-func (p *Page) Stop() { p.w.page(platform.Window.StopLoading) }
-
-// GoBack navigates back in history.
-func (p *Page) GoBack() { p.w.page(platform.Window.GoBack) }
-
-// GoForward navigates forward in history.
-func (p *Page) GoForward() { p.w.page(platform.Window.GoForward) }
-
-// CanGoBack reports whether there is a previous page in history.
-func (p *Page) CanGoBack() bool { return pageGet(p.w, platform.Window.CanGoBack) }
-
-// CanGoForward reports whether there is a next page in history.
-func (p *Page) CanGoForward() bool { return pageGet(p.w, platform.Window.CanGoForward) }
-
-// URL returns the URL of the current page.
-func (p *Page) URL() string { return pageGet(p.w, platform.Window.URL) }
-
-// IsLoading reports whether the page is still loading.
-func (p *Page) IsLoading() bool { return pageGet(p.w, platform.Window.IsLoading) }
-
-// SetZoomFactor zooms the page; 1 is 100%.
-func (p *Page) SetZoomFactor(f float64) {
-	if f <= 0 {
-		return
-	}
-	p.w.page(func(n platform.Window) {
-		n.SetZoom(f)
-		p.w.zoomChanged()
-	})
-}
-
-// ZoomFactor returns the page zoom; 1 is 100%.
-func (p *Page) ZoomFactor() float64 { return pageGet(p.w, platform.Window.Zoom) }
-
-// SetUserAgent overrides the user agent for subsequent requests.
-func (p *Page) SetUserAgent(ua string) { p.w.page(func(n platform.Window) { n.SetUserAgent(ua) }) }
-
-// UserAgent returns the user agent of the page.
-func (p *Page) UserAgent() string { return pageGet(p.w, platform.Window.UserAgent) }
-
-// NativeHandle returns the native web view showing the page: WKWebView*
-// on macOS, WebKitWebView* on Linux and ICoreWebView2* on Windows; 0 for
-// a window showing native UI, after the window closed, on phones and in
-// browsers. It reaches what MyGo doesn't wrap, as WebView2's
-// CallDevToolsProtocolMethod. The object stays MyGo's: use it on the main
-// thread (RunOnMain), don't release it, and don't keep it past the
-// window's close.
-func (p *Page) NativeHandle() uintptr {
-	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-		return 0 // the host's web view, which Go code can't reach
-	}
-	return pageGet(p.w, platform.Window.WebViewHandle)
-}
-
-// ProcessID returns the ID of the operating system's process that runs
-// the page, 0 when it is unknown: before the web view started one, after
-// the window closed, for a window showing native UI, and on Linux. Which
-// process it is depends on the platform:
-//
-//   - macOS: the page's web content process (WebKit's
-//     com.apple.WebKit.WebContent), from WebKit's private
-//     -[WKWebView _webProcessIdentifier]; 0 when WebKit doesn't answer it.
-//     WebKit may give a page another process as it navigates to another
-//     site or after its process crashed, so ask again rather than keep it.
-//   - Windows: WebView2's browser process (msedgewebview2.exe), the
-//     parent of the page's renderer and other processes, which the app's
-//     web views share (ICoreWebView2::get_BrowserProcessId).
-//   - Linux: always 0, WebKitGTK has no API for the web process of a page.
-func (p *Page) ProcessID() int { return pageGet(p.w, platform.Window.ProcessID) }
-
-// GPUProcessID returns the ID of the operating system's process that does
-// the page's graphics and media, which on macOS is where its sound comes
-// out (to capture it with a Core Audio process tap, for instance), 0 when
-// it is unknown: before the web view started one, after the window
-// closed, for a window showing native UI, and on Linux and in browsers.
-// Which process it is depends on the platform:
-//
-//   - macOS: WebKit's GPU process (com.apple.WebKit.GPU), which plays the
-//     page's audio and video, from WebKit's private
-//     -[WKWebView _gpuProcessIdentifier]; 0 when WebKit doesn't answer it
-//     or hasn't started the process yet, which it does once a page first
-//     needs it, to play media or draw with the GPU.
-//   - Windows: WebView2's GPU process (msedgewebview2.exe
-//     --type=gpu-process), a child of ProcessID's browser process, from
-//     ICoreWebView2Environment8's GetProcessInfos; 0 on runtimes without
-//     it. Sound on Windows comes out of WebView2's audio service, a
-//     utility process, not this one: capture the tree of ProcessID's
-//     process for it.
-//   - Linux: always 0, WebKitGTK has no API for its GPU process.
-//
-// The app's web views may share the process. It gets a new ID each time
-// the app runs and whenever the web view starts it again, after it
-// crashed or exited, so ask again rather than keep it.
-func (p *Page) GPUProcessID() int { return pageGet(p.w, platform.Window.GPUProcessID) }
-
-// OpenDevTools opens the web inspector (unless disabled with
-// PageOptions.DevTools).
-func (p *Page) OpenDevTools() { p.w.page(platform.Window.OpenDevTools) }
-
-// CloseDevTools closes the web inspector.
-func (p *Page) CloseDevTools() { p.w.page(platform.Window.CloseDevTools) }
-
-// IsDevToolsOpened reports whether the web inspector is open.
-func (p *Page) IsDevToolsOpened() bool { return pageGet(p.w, platform.Window.IsDevToolsOpened) }
-
-// ToggleDevTools opens or closes the web inspector.
-func (p *Page) ToggleDevTools() {
-	p.w.page(func(n platform.Window) {
-		if n.IsDevToolsOpened() {
-			n.CloseDevTools()
-		} else {
-			n.OpenDevTools()
-		}
-	})
-}
-
-// Print opens the print dialog for the page.
-func (p *Page) Print() { p.w.page(platform.Window.Print) }
-
-// CapturePage returns a PNG screenshot of the visible page. For a window
-// showing Content it renders the content as it is. It returns an error if
-// the window closes before the screenshot is ready.
+// CapturePage returns the visible native content as PNG.
 func (w *Window) CapturePage() ([]byte, error) {
-	if w.content {
-		return w.captureContent()
+	if !w.content {
+		return nil, errors.New("mygo: window has no content")
 	}
-	type result struct {
-		png []byte
-		err error
-	}
-	// Closing and a late native reply may both answer before await resumes.
-	ch := make(chan result, 2)
-	ran := false
-	var off func()
-	w.do(func(n platform.Window) {
-		ran = true
-		if nativeCalls.stopped {
-			deliver(ch, result{err: errLoopStopped})
-			return
-		}
-		off = w.onClosed.add(func() { deliver(ch, result{err: errDestroyed}) }, false)
-		n.CapturePage(func(png []byte, err error) { deliver(ch, result{png, err}) })
-	})
-	if !ran {
-		return nil, errDestroyed
-	}
-	r := await(ch)
-	if off != nil {
-		off()
-	}
-	return r.png, r.err
+	return w.captureContent()
 }
 
 var errDestroyed = errors.New("mygo: window has been destroyed")
-
-// errNoPage is returned by the page methods of windows showing Content.
-var errNoPage = errors.New("mygo: the window shows Content, not a web page")
-
-// Eval evaluates JavaScript in the page and returns its result, decoded
-// from JSON. An expression's value is returned, with promises awaited:
-//
-//	title, err := win.Page().Eval("document.title")
-//	data, err := win.Page().Eval("fetch('/data.json').then(r => r.json())")
-//
-// Statements run as the body of an async function, so use return to produce
-// a value:
-//
-//	n, err := win.Page().Eval("const items = document.querySelectorAll('li'); return items.length")
-//
-// Eval is not subject to the page's Content Security Policy. It returns an
-// error when the page navigates away (a load, a reload, a change of
-// location), the window closes or the app quits before the page answers.
-// history.pushState and a new fragment stay in the page.
-func (p *Page) Eval(code string) (any, error) {
-	return p.EvalContext(context.Background(), code)
-}
-
-// EvalContext is Eval with a context that can abort the wait.
-func (p *Page) EvalContext(ctx context.Context, code string) (any, error) {
-	raw, err := p.w.eval(ctx, code)
-	if err != nil || len(raw) == 0 {
-		return nil, err
-	}
-	var v any
-	if err := decodeResult(raw, &v); err != nil {
-		return nil, err
-	}
-	return v, nil
-}
-
-// EvalAs evaluates JavaScript in a page like Page.Eval and decodes the
-// result into a value of type T:
-//
-//	title, err := mygo.EvalAs[string](win.Page(), "document.title")
-//
-// A nil page, as a window showing native UI has, returns an error.
-func EvalAs[T any](p *Page, code string) (T, error) {
-	var v T
-	if p == nil {
-		return v, errNoPage
-	}
-	raw, err := p.w.eval(context.Background(), code)
-	if err != nil || len(raw) == 0 {
-		return v, err
-	}
-	err = decodeResult(raw, &v)
-	return v, err
-}
-
-// EvalError is returned by Eval when the script throws.
-type EvalError struct {
-	Message string
-}
-
-func (e *EvalError) Error() string { return "mygo: javascript error: " + e.Message }
-
-// SetWindowOpenHandler decides what happens on window.open() and clicks on
-// target="_blank" links. The handler returns the options of the window to
-// open, or nil to deny the request. Without a handler, http(s) URLs open in
-// the default browser and everything else is denied.
-// WindowOpenRequest.UserInitiated tells the windows a user opened from
-// the pop-ups a script opened on its own.
-//
-// On macOS and Windows the new page keeps its relation to the opener
-// (window.opener). On Linux it opens as an independent page, because
-// WebKitGTK would share the opener's script message routing with a
-// related page.
-func (p *Page) SetWindowOpenHandler(fn func(req WindowOpenRequest) *WindowOptions) {
-	p.w.mu.Lock()
-	p.w.openHandler = fn
-	p.w.mu.Unlock()
-}
-
-// resetPage starts a new page context; the previous one is canceled.
-func (w *Window) resetPage() {
-	ctx := context.WithValue(context.WithValue(context.Background(), callerKey{}, w.top()), pageKey{}, w.pg)
-	ctx, cancel := context.WithCancel(ctx)
-	w.mu.Lock()
-	prev := w.pageCancel
-	w.pageCtx, w.pageCancel = ctx, cancel
-	w.channels = nil // they close with the previous page's context
-	w.closedEarly = nil
-	w.sourceStates = nil // they close with the previous page's context
-	w.cancels = nil
-	w.ran = nil
-	w.canceledEarly = nil
-	w.mu.Unlock()
-	if prev != nil {
-		prev()
-	}
-}
-
-// pageCancel is a call of a page that the page may cancel. A call with no
-// cancel left is one that ran and is over: it is kept, so a cancel that
-// comes after the reply left for the page finds it here.
-type pageCancel struct {
-	token  string
-	cancel context.CancelFunc
-}
-
-// maxCanceledEarly bounds the calls a page may cancel before their calls
-// made them.
-const maxCanceledEarly = 1024
-
-// maxRan bounds the calls of a page that are remembered as run. A cancel
-// reaches the page's window within a reply's journey of the call it gives
-// up, so the ids of the calls that ran lately are enough.
-const maxRan = 1024
-
-// addCancel remembers the cancel of a call of the current page, so that
-// the page may cancel it with a signal. A cancel that came before the
-// call was made, as of a page aborting what it just started, cancels it
-// here and now.
-func (w *Window) addCancel(id int64, token string, cancel context.CancelFunc) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.cancels == nil {
-		w.cancels = map[int64]pageCancel{}
-	}
-	w.cancels[id] = pageCancel{token: token, cancel: cancel}
-	if tok, ok := w.canceledEarly[id]; ok && tok == token {
-		delete(w.canceledEarly, id)
-		cancel()
-	}
-}
-
-// removeCancel ends the call of the page with the id: its cancel is of no
-// use now, and a cancel that came before the call made it is dropped with
-// it. The id stays as one that ran, so a cancel that comes after the reply
-// left for the page finds it here and is dropped, rather than waiting in
-// canceledEarly until the page reloads: a page that lives long would fill
-// it, and its early cancels would be forgotten. The ids of the calls that
-// ran go oldest first, as a cancel for a call that ended longer ago than
-// a reply's journey would have come by now.
-func (w *Window) removeCancel(id int64, token string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	c, ok := w.cancels[id]
-	if !ok || c.token != token {
-		// The page reloaded or navigated while the call ran: the call is
-		// of no page's business now, and the id may be the one of a call
-		// of the page that loaded since.
-		return
-	}
-	delete(w.canceledEarly, id)
-	w.cancels[id] = pageCancel{token: token}
-	w.ran = append(w.ran, id)
-	for len(w.ran) > maxRan {
-		old := w.ran[0]
-		w.ran = w.ran[1:]
-		if c, ok := w.cancels[old]; ok && c.cancel == nil {
-			delete(w.cancels, old)
-		}
-	}
-}
-
-// cancelCall cancels the call of the page with the id, if the page may
-// cancel it: the method's context is canceled, and its reply is of no
-// use to the page, which gave it up. Calls make their cancels on
-// goroutines of their own, so the page may cancel one before its call
-// made it, e.g. by aborting a request right after starting it: the call
-// is then canceled as soon as it makes it.
-func (w *Window) cancelCall(id int64, token string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	c, ok := w.cancels[id]
-	if !ok {
-		if len(w.canceledEarly) < maxCanceledEarly {
-			if w.canceledEarly == nil {
-				w.canceledEarly = map[int64]string{}
-			}
-			w.canceledEarly[id] = token
-		}
-		return
-	}
-	if c.token != token {
-		return // another page's call
-	}
-	if c.cancel == nil {
-		return // the call ran and is over: keep its tombstone for the next late cancel
-	}
-	// The call is given up but may still run: a cancel sent again, as a
-	// redelivered batch does, finds it given up, and removeCancel
-	// remembers it as run when it ends.
-	w.cancels[id] = pageCancel{token: token}
-	c.cancel()
-}
-
-// pageContext returns the context of the current page. It is canceled when
-// the page navigates away or the window is destroyed.
-func (w *Window) pageContext() context.Context {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.pageCtx
-}
-
-// message is a message for the page: a JSON object, in parts that are
-// joined when it is sent, so that an encoded value, which can be large, is
-// not copied into it.
-type message struct {
-	head, value, tail []byte
-}
-
-func (m message) len() int { return len(m.head) + len(m.value) + len(m.tail) }
-
-func (m message) appendTo(b []byte) []byte {
-	return append(append(append(b, m.head...), m.value...), m.tail...)
-}
-
-// maxHeldEvents bounds the events kept for a page that never becomes ready
-// (e.g. an image or a failed load).
-const maxHeldEvents = 1024
-
-// enqueue schedules a message for the page. Messages are batched into a
-// single script evaluation per main loop iteration. Events are held until
-// the DOM of the page is ready; replies to calls are sent right away since
-// the page is waiting for them.
-func (w *Window) enqueue(msg message, event bool) {
-	if w.content {
-		return
-	}
-	w.outMu.Lock()
-	if event && !w.domReady {
-		if len(w.held) == maxHeldEvents {
-			w.held = w.held[1:]
-		}
-		w.held = append(w.held, msg)
-		w.outMu.Unlock()
-		return
-	}
-	w.outbox = append(w.outbox, msg)
-	schedule := !w.flushing
-	w.flushing = true
-	w.outMu.Unlock()
-	if schedule {
-		postMain(w.flush)
-	}
-}
-
-func (w *Window) flush() {
-	w.outMu.Lock()
-	msgs := w.outbox
-	w.outbox = nil
-	w.flushing = false
-	w.outMu.Unlock()
-	if w.native == nil || len(msgs) == 0 {
-		return
-	}
-	size := 64
-	for _, m := range msgs {
-		size += m.len() + 1
-	}
-	js := make([]byte, 0, size)
-	// A script shaped like a.b(JSON) runs without being compiled: WebKit's
-	// JavaScriptCore parses the value as JSON unless the inspector is on,
-	// several times faster. Pages without the runtime only throw.
-	js = append(js, "__mygo.receive(["...)
-	for i, m := range msgs {
-		if i > 0 {
-			js = append(js, ',')
-		}
-		js = m.appendTo(js)
-	}
-	js = append(js, "])"...)
-	// js is not used again, so the script can share its memory.
-	w.native.Eval(unsafe.String(unsafe.SliceData(js), len(js)))
-}
 
 // OnClose is called when the window is about to close. Call
 // e.PreventDefault to keep it open, except when the OS ends the session
@@ -2349,28 +1526,15 @@ func (w *Window) OnShow(fn func()) (off func()) { return w.onShow.add(fn, false)
 // OnHide is called when the window is hidden.
 func (w *Window) OnHide(fn func()) (off func()) { return w.onHide.add(fn, false) }
 
-// OnReadyToShow is called once, when the first page is ready to be
-// displayed. Create the window with Hidden and call Show here to avoid a
-// visual flash. A page that failed to load makes the window ready too,
-// unless an OnDidFailLoad listener loaded another, which the window then
-// waits for. A window showing Content is ready once it drew its first
-// frame, which a hidden window draws while hidden.
+// OnReadyToShow is called once when Content draws its first frame,
+// including when the window is hidden.
 func (w *Window) OnReadyToShow(fn func()) (off func()) { return w.onReadyToShow.add(fn, false) }
 
 // OnResize is called after the window was resized.
 func (w *Window) OnResize(fn func()) (off func()) { return w.onResize.add(fn, false) }
 
-// OnFileDrop is called when files, for example from Finder or Explorer, are
-// dropped on the page, with their paths. The app's own pages also get them,
-// through onFileDrop of mygo-runtime. In a window showing native UI, it
-// gets the files no element takes (ui.Element.DroppedFiles), with X and Y
-// in DIPs.
-//
-// The page's own drag and drop keeps working: drop events still reach it
-// with the File objects, and drags that start in the page are left alone.
-// Only where the page does not handle dragged files are they accepted, so
-// that dropping them there reaches OnFileDrop instead of replacing the page
-// with the file.
+// OnFileDrop receives files that no element takes (ui.Element.DroppedFiles),
+// with their paths and the position in DIPs.
 func (w *Window) OnFileDrop(fn func(e *FileDropEvent)) (off func()) {
 	return w.onFileDrop.add(fn, false)
 }
@@ -2400,42 +1564,6 @@ func (w *Window) OnLeaveFullScreen(fn func()) (off func()) {
 	return w.onLeaveFullScreen.add(fn, false)
 }
 
-// OnPageTitleUpdated is called when the page's <title> changes. Preventing
-// the event keeps the native window title.
-func (p *Page) OnPageTitleUpdated(fn func(e *TitleEvent)) (off func()) {
-	return p.w.onPageTitleUpdated.add(fn, false)
-}
-
-// OnWillNavigate is called before the page navigates to another URL, for
-// example after a link click. Preventing the event cancels the navigation.
-// It is not called for LoadURL and friends.
-func (p *Page) OnWillNavigate(fn func(e *NavigateEvent)) (off func()) {
-	return p.w.onWillNavigate.add(fn, false)
-}
-
-// OnDidNavigate is called when a navigation committed and a new page
-// started.
-func (p *Page) OnDidNavigate(fn func(url string)) (off func()) {
-	return p.w.onDidNavigate.add(fn, false)
-}
-
-// OnDOMReady is called when the page's DOM is ready (DOMContentLoaded).
-func (p *Page) OnDOMReady(fn func()) (off func()) { return p.w.onDOMReady.add(fn, false) }
-
-// OnDidFinishLoad is called when the page finished loading.
-func (p *Page) OnDidFinishLoad(fn func()) (off func()) { return p.w.onDidFinishLoad.add(fn, false) }
-
-// OnDidFailLoad is called when the page failed to load.
-func (p *Page) OnDidFailLoad(fn func(err *LoadError)) (off func()) {
-	return p.w.onDidFailLoad.add(fn, false)
-}
-
-// OnRenderProcessGone is called when the web content process crashed or
-// was killed. Call Reload to recover.
-func (p *Page) OnRenderProcessGone(fn func(reason string)) (off func()) {
-	return p.w.onRenderGone.add(fn, false)
-}
-
 func (w *Window) readyToShow() {
 	if w.readyShow {
 		return
@@ -2461,13 +1589,10 @@ func (h *windowHandler) Closed() {
 	if w.native == nil {
 		return
 	}
-	stopDownloads(w)
 	w.cancelDataDrag()
-	w.destroyWebViews()
 	w.detachContent()
 	w.native = nil
 	w.destroyed.Store(true)
-	w.detachSession()
 
 	windows.Lock()
 	for i, x := range windows.list {
@@ -2495,10 +1620,6 @@ func (h *windowHandler) Closed() {
 		c.destroy()
 	}
 	closingParents--
-	w.mu.Lock()
-	cancel := w.pageCancel
-	w.mu.Unlock()
-	cancel()
 
 	fire(&w.onClosed)
 	if closingParents == 0 && len(Windows()) == 0 {
@@ -2558,192 +1679,14 @@ func (h *windowHandler) Unmaximized()       { h.w.stateChanged(); fire(&h.w.onUn
 func (h *windowHandler) EnteredFullScreen() { h.w.stateChanged(); fire(&h.w.onEnterFullScreen) }
 func (h *windowHandler) LeftFullScreen()    { h.w.stateChanged(); fire(&h.w.onLeaveFullScreen) }
 func (h *windowHandler) TitleBarChanged() {
-	h.w.sendTitleBar()
 	if c := h.w.conn; c != nil && c.TitleBarChanged != nil {
 		c.TitleBarChanged()
 	}
 }
 
-func (h *windowHandler) Message(msg string) { h.w.handleMessage(msg) }
-
-func (h *windowHandler) WillNavigate(nav platform.Navigation) bool {
-	if doc := h.w.html; nav.IsMainFrame && nav.Reload && doc != nil && doc.shown {
-		// The reload of a document LoadHTML loaded loads it again.
-		postMain(func() {
-			if w := h.w; w.html == doc && w.native != nil {
-				w.loadHTML(w.native, doc.html, doc.baseURL)
-			}
-		})
-		return false
-	}
-	if !nav.IsMainFrame || nav.Unasked {
-		return true
-	}
-	if h.w.untrusted && h.w.onWillNavigate.len() == 0 {
-		return pageOrigin(nav.URL) == h.w.origin
-	}
-	e := &NavigateEvent{URL: nav.URL, UserInitiated: nav.UserInitiated}
-	fire1(&h.w.onWillNavigate, e)
-	return !e.prevented
-}
-
-func (h *windowHandler) NavigationStarted(string) {}
-
-// pageOrigin returns the origin of a page at rawURL, as scheme://host,
-// that of the page that made it for a blob: URL.
-func pageOrigin(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return ""
-	}
-	if strings.EqualFold(u.Scheme, "blob") {
-		if u, err = url.Parse(u.Opaque); err != nil {
-			return ""
-		}
-	}
-	return strings.ToLower(u.Scheme + "://" + u.Host)
-}
-
-func (h *windowHandler) NavigationCommitted(url string) {
-	if doc := h.w.html; doc != nil {
-		switch {
-		case doc.shown:
-			h.w.html = nil // another document replaced it
-		case doc.isAt(url):
-			doc.shown = true
-		}
-	}
-	h.w.trusted = h.w.isTrusted(url)
-	if h.w.untrusted {
-		h.w.origin = pageOrigin(url)
-	}
-	h.w.outMu.Lock()
-	h.w.domReady = false
-	h.w.outMu.Unlock()
-	h.w.resetPage()
-	h.w.contextTarget = nil
-	h.w.themeColorPending = true
-	fire1(&h.w.onDidNavigate, url)
-}
-
-func (h *windowHandler) LoadFinished() {
-	h.w.themeColorSettled()
-	fire(&h.w.onDidFinishLoad)
-	// Pages without the bridge (e.g. images) never report DOM ready.
-	h.w.readyToShow()
-}
-
-func (h *windowHandler) LoadFailed(url string, code int, desc string) {
-	h.w.themeColorSettled()
-	loads := h.w.loads
-	fire1(&h.w.onDidFailLoad, &LoadError{URL: url, Code: code, Description: desc})
-	// A page that failed to load never reports DOM ready, and its load
-	// never finishes: a window shown from OnReadyToShow would stay hidden
-	// for good. A listener that loaded another page instead, as one of
-	// the app's saying what went wrong, leaves the window to that page.
-	if h.w.loads == loads {
-		h.w.readyToShow()
-	}
-}
-
-func (h *windowHandler) TitleChanged(title string) {
-	if title == "" {
-		return
-	}
-	e := &TitleEvent{Title: title}
-	fire1(&h.w.onPageTitleUpdated, e)
-	if !e.prevented && h.w.native != nil {
-		h.w.title = title
-		h.w.applyTitle(h.w.native)
-	}
-}
-
-func (h *windowHandler) NewWindow(req platform.NewWindowRequest) platform.Window {
-	h.w.mu.Lock()
-	handler := h.w.openHandler
-	h.w.mu.Unlock()
-	r := WindowOpenRequest{URL: req.URL, FrameName: req.FrameName, Width: req.Width, Height: req.Height, UserInitiated: req.UserInitiated}
-	if handler == nil {
-		if h.w.untrusted {
-			return nil
-		}
-		if u, err := url.Parse(req.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-			// Pass only the URL to the goroutine. Capturing Shell here
-			// keeps its entire method table in every app.
-			go func(url string) { Shell.OpenExternal(url) }(req.URL)
-		}
-		return nil
-	}
-	opts := handler(r)
-	if opts == nil {
-		return nil
-	}
-	o := *opts
-	if o.Width == 0 && req.Width > 0 {
-		o.Width, o.Height = req.Width, req.Height
-	}
-	// The webview loads the URL itself, in the opener's session.
-	o.URL = ""
-	o.Page.Session = h.w.pageSession()
-	bg, err := backgroundOption(o.BackgroundColor)
-	if err != nil {
-		log.Printf("mygo: window open handler: %v", err)
-	}
-	tint, err := backgroundOption(o.VibrancyTint)
-	if err != nil {
-		log.Printf("mygo: window open handler: %v", err)
-	}
-	child := newWindow(o, bg, tint, req.Native, nil)
-	return child.native
-}
-
-func (h *windowHandler) ClosedByPage() {
-	if h.w.host == nil { // a web view's page does not close its window
-		h.w.close()
-	}
-}
-
-func (h *windowHandler) RenderProcessGone(reason string) { fire1(&h.w.onRenderGone, reason) }
-
-func (h *windowHandler) AudibleChanged(audible bool) {
-	if audible == h.w.audible {
-		return
-	}
-	h.w.audible = audible
-	fire1(&h.w.onAudibleChanged, audible)
-}
-
-// ZoomChanged tells the page and its window of a zoom the user chose, as
-// SetZoomFactor does of the app's.
-func (h *windowHandler) ZoomChanged() { h.w.zoomChanged() }
-
-func (h *windowHandler) CaptureStateChanged(kind platform.CaptureKind, state platform.CaptureState) {
-	k := CaptureKind(kind)
-	if !k.valid() || state == h.w.capture[k] {
-		return
-	}
-	h.w.capture[k] = state
-	for _, fn := range h.w.onCaptureStateChanged.snapshot() {
-		fn(k, CaptureState(state))
-	}
-}
-
-// filesDropped tells OnFileDrop listeners, and the app's own pages, about
-// dropped files.
 func (w *Window) filesDropped(paths []string, x, y int) {
 	if len(paths) == 0 {
 		return
 	}
-	if n, ok := w.native.(*webViewNative); ok {
-		// Where the web view shows in its window, scaled as it shows.
-		sx, sy := cmp.Or(n.scaleX, 1), cmp.Or(n.scaleY, 1)
-		x, y = int(n.frame.X+float64(x)*sx), int(n.frame.Y+float64(y)*sy)
-	}
-	fire1(&w.top().onFileDrop, &FileDropEvent{Paths: paths, X: x, Y: y})
-	// Local paths are none of other pages' business.
-	if w.trusted {
-		if msg, err := encodeEvent(fileDropEvent, FileDropEvent{Paths: paths, X: x, Y: y}); err == nil {
-			w.enqueue(msg, true)
-		}
-	}
+	fire1(&w.onFileDrop, &FileDropEvent{Paths: paths, X: x, Y: y})
 }

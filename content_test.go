@@ -4,7 +4,6 @@ package mygo
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -161,19 +160,6 @@ func TestContentDrawsAndHandlesInput(t *testing.T) {
 	})
 	if clicks != 1 {
 		t.Errorf("%d clicks", clicks)
-	}
-
-	// The window has no page. The methods of its Page, which only MyGo
-	// reaches, report it or do nothing.
-	p := w.pg
-	if w.Page() != nil {
-		t.Error("a window showing Content has a page")
-	}
-	if _, err := p.Eval("1"); !errors.Is(err, errNoPage) {
-		t.Errorf("Eval: %v", err)
-	}
-	if err := p.LoadURL("https://example.com"); !errors.Is(err, errNoPage) || p.URL() != "" {
-		t.Errorf("LoadURL: %v, URL %q", err, p.URL())
 	}
 
 	data, err := w.CapturePage()
@@ -368,13 +354,6 @@ func testContentTitleBar(t *testing.T, style TitleBarStyle) {
 			t.Errorf("after a full screen change: TitleBar = %+v, want %+v", bar, room)
 		}
 	}
-	w.outMu.Lock()
-	queued := len(w.held) + len(w.outbox)
-	w.outMu.Unlock()
-	if queued != 0 || len(fw.Scripts()) != 0 {
-		t.Errorf("title bar changes reached a page: %d queued events, scripts %q", queued, fw.Scripts())
-	}
-
 	// A window with its title bar has no room to keep clear of.
 	contentWindow(t, view)
 	if bar != (ui.TitleBar{}) {
@@ -670,19 +649,12 @@ func TestContentMenuRoles(t *testing.T) {
 	view := func() {
 		ui.TextInput(name).Style(style.Position(style.Absolute), style.Left(10), style.Top(10), style.Width(200))
 	}
-	w, fw, s := contentWindow(t, view)
+	w, _, s := contentWindow(t, view)
 	onMain(func() {
 		s.Send(platform.SurfaceEvent{Kind: platform.PointerDown, X: 30, Y: 25})
 		s.Send(platform.SurfaceEvent{Kind: platform.PointerUp, X: 30, Y: 25})
 		s.Frame()
-		// The page roles find no page.
-		for _, role := range []MenuRole{RoleReload, RoleForceReload, RoleToggleDevTools, RoleZoomIn, RoleResetZoom} {
-			performRole(role, w)
-		}
 	})
-	if fw.IsDevToolsOpened() || len(fw.Scripts()) != 0 {
-		t.Errorf("page roles reached the window: devtools %v, scripts %q", fw.IsDevToolsOpened(), fw.Scripts())
-	}
 	// The edit roles edit the input.
 	onMain(func() {
 		performRole(RoleSelectAll, w)
@@ -690,9 +662,6 @@ func TestContentMenuRoles(t *testing.T) {
 		performRole(RoleCut, w)
 		s.Frame()
 	})
-	if fw.IsDevToolsOpened() || len(fw.Scripts()) != 0 {
-		t.Errorf("page roles reached the window: devtools %v, scripts %q", fw.IsDevToolsOpened(), fw.Scripts())
-	}
 	if got := onMainValue(name.Peek); got != "" {
 		t.Errorf("Select All and Cut left %q", got)
 	}

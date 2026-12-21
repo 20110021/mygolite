@@ -821,3 +821,12 @@ func gvType(s string) ptr {
 	}
 	return t
 }
+
+var (
+	gDBusNodeInfoNewForXML        func(xml *byte, err *ptr) ptr
+	gDBusNodeInfoLookupInterface  func(node ptr, name *byte) ptr
+	gDBusConnectionRegisterObject func(conn ptr, path *byte, iface ptr, vtable unsafe.Pointer, data, free ptr, err *ptr) uint32
+
+	gDBusMethodInvocationReturnValue     func(inv, params ptr)
+	gDBusMethodInvocationReturnDBusError func(inv ptr, name, msg *byte)
+)

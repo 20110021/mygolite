@@ -928,34 +928,6 @@ func TestDocumentRenameKeepsConflict(t *testing.T) {
 
 var serviceRuns int
 
-func TestDocumentService(t *testing.T) {
-	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
-	serviceRuns++
-	note := fmt.Sprintf("Note%d", serviceRuns)
-	if err := bind(note, ds.Service(), false); err != nil {
-		t.Fatal(err)
-	}
-	path := writeTemp(t, "page.txt", "from Go")
-	d, _ := ds.Open(path)
-	fw := fakeWindow(d.Window())
-	onMain(func() { fw.H.NavigationCommitted("about:blank") })
-	page(fw, `{"t":"dom-ready"}`)
-	if r := call(t, fw, 1, note+".Content"); r["v"] != "from Go" {
-		t.Fatalf("content: %v", r)
-	}
-	call(t, fw, 2, note+".SetContent", "from the page")
-	if d.Content() != "from the page" || !d.IsEdited() {
-		t.Fatalf("content %q edited %v", d.Content(), d.IsEdited())
-	}
-	received(t, fw, func(m map[string]any) bool {
-		p, _ := m["p"].(map[string]any)
-		return m["n"] == documentStateEvent && p["edited"] == true && p["name"] == "page.txt"
-	})
-	if r := call(t, fw, 3, note+".State"); r["v"].(map[string]any)["path"] != path {
-		t.Errorf("state: %v", r)
-	}
-}
-
 // TestDocumentSaveDuringSaveAs saves on the main thread while a Save As
 // is written on a goroutine, which then adds the recent document on the
 // main thread.

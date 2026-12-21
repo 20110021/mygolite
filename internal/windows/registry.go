@@ -83,3 +83,23 @@ func regDeleteTree(root uintptr, path string) error {
 	}
 	return nil
 }
+
+const (
+	hkeyCurrentUser  = 0x80000001
+	hkeyLocalMachine = 0x80000002
+	keyQueryValue    = 0x0001
+)
+
+func regDWORD(root uintptr, path, name string) (uint32, bool) {
+	var key uintptr
+	if r, _, _ := procRegOpenKeyExW.Call(root, uintptr(unsafe.Pointer(u16(path))), 0, keyQueryValue, uintptr(unsafe.Pointer(&key))); r != 0 {
+		return 0, false
+	}
+	defer procRegCloseKey.Call(key)
+	var typ, v uint32
+	size := uint32(4)
+	if r, _, _ := procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(u16(name))), 0, uintptr(unsafe.Pointer(&typ)), uintptr(unsafe.Pointer(&v)), uintptr(unsafe.Pointer(&size))); r != 0 {
+		return 0, false
+	}
+	return v, true
+}

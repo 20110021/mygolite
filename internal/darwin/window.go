@@ -3,19 +3,12 @@
 package darwin
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"log"
 	"math"
-	"os"
-	"strconv"
-	"strings"
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/egoist/mygo/internal/bridge"
 	"github.com/egoist/mygo/internal/platform"
 )
 
@@ -57,7 +50,7 @@ type window struct {
 	h        platform.WindowHandler
 	opts     *platform.WindowOptions
 	win      id
-	view     id // the content view: holds the web view and a docked inspector
+	view     id // the content view
 	web      id
 	delegate id
 	ucc      id
@@ -151,15 +144,11 @@ type window struct {
 	regionTracking        id
 
 	lastMouseDown id
-	mouseOrder    mouseOrder
-	dropped       []string         // DroppedFiles
-	downloads     map[id][2]string // WKDownload: URL and path
-	attention     int              // the request of FlashFrame
+	attention     int // the request of FlashFrame
 	maximized     bool
 	// auxiliary tells that SetVisibleOnAllWorkspaces made a window that
 	// cannot go full screen an auxiliary of full-screen Spaces, to undo.
 	auxiliary              bool
-	programmatic           bool
 	closed                 bool
 	sheet                  bool
 	trafficLights          *platform.Point
@@ -179,52 +168,19 @@ type window struct {
 	// layer cutting pane to corners of different radii.
 	webViews []*window
 	host     *window
-	// foreign is set for a view of a native module that the surface shows
-	// as it shows a web view (EmbedView): web is that view, not WebKit's.
-	foreign bool
-	clip    id
-	pane    id
-	mask    id
-	// clipsToVisible tells that WebKit paints only the part of the page
-	// that shows and what each placement prepares around it (prepare),
-	// rather than the whole page, for a web view with ScrollToContainer.
-	clipsToVisible bool
+	clip     id
+	pane     id
+	mask     id
 	// pointerIn tells that the page of a web view has the pointer, where
 	// nothing the content painted covers it.
 	pointerIn bool
 	// accessParent is the element of the content showing a web view,
 	// which assistive technology finds its page in.
 	accessParent id
-	// observesAudio tells that the window observes its web view's
-	// _isPlayingAudio, which WebKit answers (IsAudible).
-	observesAudio bool
-	// observesCapture tells, by platform.CaptureKind, that the window
-	// observes its web view's capture state (captureKeys), which WebKit
-	// answers.
-	observesCapture [3]bool
-	// captureMuted tells, by platform.CaptureKind, the capture that
-	// SetCaptureState muted, until it stops, which SetAudioMuted keeps
-	// apart for the camera and the microphone. WebKit's own changes, which
-	// may be SetAudioMuted's on their way, don't change it.
-	captureMuted [3]bool
-	// pageCacheOff tells that the window turned WebKit's back/forward
-	// cache off as its page left with a video in picture in picture
-	// (leavingPage).
-	pageCacheOff bool
-	// restoredScroll is the scroll position of the page RestoreSessionState
-	// brought back before its window showed on screen, until the page
-	// loaded (keepRestoredScroll).
-	restoredScroll NSPoint
-	// pipActive tells that the page's document has a video in picture in
-	// picture, as its pipScript last said.
-	pipActive bool
 }
 
 func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler) (platform.Window, error) {
-	if !webViewBuilt && !o.Surface {
-		return nil, errBuiltWithoutWebView
-	}
-	w := &window{b: b, h: h, opts: o, trafficLights: o.TrafficLightPosition, downloads: map[id][2]string{}}
+	w := &window{b: b, h: h, opts: o, trafficLights: o.TrafficLightPosition}
 	if p, ok := o.Parent.(*window); ok && p != nil {
 		w.parent = p
 	}
@@ -517,29 +473,16 @@ func (w *window) fillWindow(content NSRect, radius int) {
 	}
 }
 
-// createContent creates the web view or the surface, in w.view.
 func (w *window) createContent(content NSRect) {
-	if w.opts.Surface || !webViewBuilt {
-		w.createSurface(content)
-	} else {
-		w.createWebView(content)
-	}
-	// WebKit docks the inspector next to the web view, in its superview.
-	// That must not be the window's frame view: AppKit would draw a broken
-	// legacy title bar from then on.
+	w.createSurface(content)
 	w.view = msgInitRect(send(class("NSView"), "alloc"), sel("initWithFrame:"), NSRect{Size: content.Size})
-	if w.surface != nil {
-		send(w.view, "addSubview:", uintptr(w.surface.view))
-	} else {
-		send(w.view, "addSubview:", uintptr(w.web))
-	}
+	send(w.view, "addSubview:", uintptr(w.surface.view))
 }
 
 // register lets the delegate, the web view and the window find w.
 func (w *window) register() {
 	b := w.b
 	b.byDelegate[w.delegate] = w
-	b.byWebView[w.web] = w
 	if w.win != 0 {
 		b.byNSWindow[w.win] = w
 	}
@@ -573,353 +516,6 @@ func (w *window) PlaceFlyout(f platform.Flyout, size platform.Size) {
 	msgSetRectBool(w.win, sel("setFrame:display:"), rectToMac(r), true)
 }
 
-func (w *window) createWebView(content NSRect) {
-	o := w.opts
-	var cfg id
-	if o.Native != 0 {
-		// window.open(): WebKit hands us the configuration to use.
-		cfg = retain(id(o.Native))
-	} else {
-		cfg = alloc("WKWebViewConfiguration")
-		for _, s := range o.Schemes {
-			send(cfg, "setURLSchemeHandler:forURLScheme:", uintptr(schemeHandler()), uintptr(nsString(s)))
-		}
-		if o.DataStore != nil { // a session's (session.go)
-			send(cfg, "setWebsiteDataStore:", uintptr(websiteDataStore(o.DataStore)))
-		}
-	}
-	prefs := send(cfg, "preferences")
-	if spiDeveloperExtrasEnabled != "" {
-		send(prefs, "setValue:forKey:", uintptr(nsBool(o.DevTools)), uintptr(nsString(spiDeveloperExtrasEnabled)))
-	}
-	if spiAllowFileAccessFromFileURLs != "" {
-		send(prefs, "setValue:forKey:", uintptr(nsBool(true)), uintptr(nsString(spiAllowFileAccessFromFileURLs)))
-	}
-	if respondsTo(prefs, "setElementFullscreenEnabled:") {
-		send(prefs, "setElementFullscreenEnabled:", 1)
-	}
-	// Tab reaches buttons, links and the other controls too, as it does in
-	// Chrome, Electron and WebView2, whatever the system's keyboard
-	// navigation setting, unless the app asked for Safari's behavior.
-	if respondsTo(prefs, "setTabFocusesLinks:") {
-		send(prefs, "setTabFocusesLinks:", boolArg(o.TabFocusesLinks))
-	}
-	if o.NoBackgroundThrottling || o.Native != 0 {
-		setBackgroundThrottling(cfg, prefs, !o.NoBackgroundThrottling, o.Native != 0)
-		// It may have given a window.open window a copy of its opener's.
-		prefs = send(cfg, "preferences")
-	}
-	// Picture in picture, which WKWebView keeps to Safari: the button of
-	// videos' controls, their context menu's item and
-	// requestPictureInPicture().
-	if respondsTo(prefs, spiSetAllowsPictureInPictureMediaPlayback) {
-		send(prefs, spiSetAllowsPictureInPictureMediaPlayback, boolArg(o.PictureInPicture))
-	}
-	setAutoplay(cfg, o.Autoplay, o.Native != 0)
-
-	// Every window gets its own content controller so messages, scripts and
-	// the bridge configuration never leak between windows.
-	w.ucc = alloc("WKUserContentController")
-	send(w.ucc, "addScriptMessageHandler:name:", uintptr(w.delegate), uintptr(nsString("mygo")))
-	if o.PictureInPicture {
-		send(w.ucc, "addScriptMessageHandler:name:", uintptr(w.delegate), uintptr(nsString(pipHandler)))
-	}
-	w.addUserScripts(o.Zoom)
-	send(cfg, "setUserContentController:", uintptr(w.ucc))
-
-	// WebKit appends the application name to the user agent of the web view,
-	// and window.open() hands us the configuration of the window that opens
-	// it: the options of the new window decide, as they do on Linux and
-	// Windows, where a window never inherits a suffix.
-	var appName id
-	if o.UserAgentSuffix != "" {
-		appName = nsString(o.UserAgentSuffix)
-	}
-	if o.UserAgentSuffix != "" || o.Native != 0 {
-		send(cfg, "setApplicationNameForUserAgent:", uintptr(appName))
-	}
-
-	w.web = msgInitRectID(send(class("MyGoWebView"), "alloc"), sel("initWithFrame:configuration:"), NSRect{Size: content.Size}, cfg)
-	release(cfg)
-	send(w.web, "setNavigationDelegate:", uintptr(w.delegate))
-	send(w.web, "setUIDelegate:", uintptr(w.delegate))
-	send(w.web, "setAutoresizingMask:", nsViewWidthHeightSizable)
-	if o.Transparent || o.BackgroundColor != nil || o.Vibrancy != "" {
-		// Let the window color show until the page paints.
-		send(w.web, "setValue:forKey:", uintptr(nsBool(false)), uintptr(nsString("drawsBackground")))
-		if o.BackgroundColor != nil && respondsTo(w.web, "setUnderPageBackgroundColor:") {
-			send(w.web, "setUnderPageBackgroundColor:", uintptr(nsColor(*o.BackgroundColor)))
-		}
-	}
-	if respondsTo(w.web, "setInspectable:") {
-		send(w.web, "setInspectable:", boolArg(o.DevTools))
-	}
-	if o.NoBackgroundThrottling && respondsTo(w.web, spiSetWindowOcclusionDetectionEnabled) {
-		// A window behind others counts as visible.
-		send(w.web, spiSetWindowOcclusionDetectionEnabled, 0)
-	}
-	// Both are off in a new WKWebView.
-	if o.SwipeNavigation {
-		send(w.web, "setAllowsBackForwardNavigationGestures:", 1)
-	}
-	if o.PinchZoom {
-		send(w.web, "setAllowsMagnification:", 1)
-	}
-	if o.UserAgent != "" {
-		ua := o.UserAgent
-		if o.UserAgentSuffix != "" {
-			ua += " " + o.UserAgentSuffix
-		}
-		send(w.web, "setCustomUserAgent:", uintptr(nsString(ua)))
-	}
-	w.readDefaultAgent()
-	if o.Zoom > 0 && o.Zoom != 1 {
-		msgSetFloat(w.web, sel("setPageZoom:"), o.Zoom)
-	}
-	send(w.web, "addObserver:forKeyPath:options:context:", uintptr(w.delegate), uintptr(nsString("title")), 1, 0)
-	if respondsTo(w.web, spiIsPlayingAudio) {
-		// WebKit tells its changes with willChangeValueForKey: and
-		// didChangeValueForKey:, as Safari's tabs' speaker icons hear.
-		w.observesAudio = true
-		send(w.web, "addObserver:forKeyPath:options:context:", uintptr(w.delegate), uintptr(nsString(spiIsPlayingAudio)), 0, 0)
-	}
-	// WebKit tells their changes as for _isPlayingAudio.
-	for kind, key := range captureKeys {
-		if respondsTo(w.web, key) {
-			w.observesCapture[kind] = true
-			send(w.web, "addObserver:forKeyPath:options:context:", uintptr(w.delegate), uintptr(nsString(key)), 0, 0)
-		}
-	}
-}
-
-// throttlingPrefs are the preferences with which WebKit slows down a page
-// it can't see, and the value of each that keeps the page running
-// (PageOptions.BackgroundThrottling): the public inactiveSchedulingPolicy,
-// whose WKInactiveSchedulingPolicyNone keeps the web content process of a
-// window behind others from being suspended (macOS 14+), and private
-// ones, looked up with respondsToSelector:, that throttle a hidden page's
-// timers to once a second, suspend its CSS animations and let App Nap
-// slow down its process.
-var throttlingPrefs = [...]struct {
-	get, set string
-	off      uintptr
-	boolean  bool
-}{
-	{"inactiveSchedulingPolicy", "setInactiveSchedulingPolicy:", 2, false},
-	{spiHiddenPageDOMTimerThrottlingEnabled, spiSetHiddenPageDOMTimerThrottlingEnabled, 0, true},
-	{spiHiddenPageCSSAnimationSuspensionEnabled, spiSetHiddenPageCSSAnimationSuspensionEnabled, 0, true},
-	{spiPageVisibilityBasedProcessSuppressionEnabled, spiSetPageVisibilityBasedProcessSuppressionEnabled, 0, true},
-}
-
-// setBackgroundThrottling sets throttlingPrefs in prefs, the preferences
-// of cfg: to WebKit's defaults when throttle, else to the values that keep
-// a hidden page running. The preferences of a configuration window.open()
-// hands over (shared) are the opener's: a window that wants them
-// otherwise gets a copy, which leaves the opener's as they are.
-func setBackgroundThrottling(cfg, prefs id, throttle, shared bool) {
-	var defaults id
-	if throttle {
-		defaults = alloc("WKPreferences")
-		defer release(defaults)
-	}
-	get := func(o id, p int) uintptr {
-		v := uintptr(send(o, throttlingPrefs[p].get))
-		if throttlingPrefs[p].boolean {
-			v = boolArg(byte(v) != 0)
-		}
-		return v
-	}
-	for i, p := range throttlingPrefs {
-		if !respondsTo(prefs, p.set) || !respondsTo(prefs, p.get) {
-			continue
-		}
-		v := p.off
-		if throttle {
-			v = get(defaults, i)
-		}
-		if get(prefs, i) == v {
-			continue
-		}
-		if shared && respondsTo(prefs, "copyWithZone:") {
-			shared = false
-			prefs = send(prefs, "copy")
-			send(cfg, "setPreferences:", uintptr(prefs))
-			release(prefs) // the configuration keeps it
-		}
-		send(prefs, p.set, v)
-	}
-}
-
-// setAutoplay lets the page of cfg play audible media without a user
-// gesture (PageOptions.Autoplay): no media type requires the user's action
-// (WKAudiovisualMediaTypeNone). A configuration window.open() handed over
-// (opened) is a copy of the opener's, which a window that doesn't ask gets
-// WebKit's default back from. The property is macOS 10.12's, and still
-// looked up with respondsToSelector:.
-func setAutoplay(cfg id, allow, opened bool) {
-	const set = "setMediaTypesRequiringUserActionForPlayback:"
-	switch {
-	case !respondsTo(cfg, set):
-	case allow:
-		send(cfg, set, 0)
-	case opened:
-		defaults := alloc("WKWebViewConfiguration")
-		send(cfg, set, uintptr(send(defaults, "mediaTypesRequiringUserActionForPlayback")))
-		release(defaults)
-	}
-}
-
-// stopObserving removes the key-value observers createWebView added.
-func (w *window) stopObserving() {
-	w.forgetDefaultAgent()
-	send(w.web, "removeObserver:forKeyPath:", uintptr(w.delegate), uintptr(nsString("title")))
-	if w.observesAudio {
-		w.observesAudio = false
-		send(w.web, "removeObserver:forKeyPath:", uintptr(w.delegate), uintptr(nsString(spiIsPlayingAudio)))
-	}
-	for kind, key := range captureKeys {
-		if w.observesCapture[kind] {
-			w.observesCapture[kind] = false
-			send(w.web, "removeObserver:forKeyPath:", uintptr(w.delegate), uintptr(nsString(key)))
-		}
-	}
-	if k := keptDownloads; k != nil {
-		for download := range w.downloads {
-			k.forget(w, download)
-		}
-	}
-}
-
-// keptDownloads keeps the downloads the app may control, from when it
-// first controls one (LinkDownloadControls): it holds them, as they are
-// used outside WebKit's callbacks (cancel, progress), and watches the
-// progress of those the app asks it to, by KVO of their NSProgress. nil
-// before, so that apps that never control a download link none of it.
-var keptDownloads interface {
-	keep(w *window, download id)
-	progressed(w *window, download id)
-	forget(w *window, download id)
-}
-
-// downloadKeeper is keptDownloads: the downloads it holds, and those it
-// watches.
-type downloadKeeper struct{ held, watched map[id]bool }
-
-// downloadProgressKeys are the key paths of a WKDownload's NSProgress
-// whose changes report the download's progress.
-var downloadProgressKeys = [...]string{"progress.completedUnitCount", "progress.totalUnitCount"}
-
-func (k *downloadKeeper) keep(w *window, download id) {
-	send(download, "retain")
-	k.held[download] = true
-}
-
-func (k *downloadKeeper) watch(w *window, download id) {
-	if k.held[download] && !k.watched[download] {
-		k.watched[download] = true
-		for _, key := range downloadProgressKeys {
-			send(download, "addObserver:forKeyPath:options:context:", uintptr(w.delegate), uintptr(nsString(key)), 0, 0)
-		}
-	}
-}
-
-func (k *downloadKeeper) progressed(w *window, download id) {
-	if d, ok := w.downloads[download]; ok && k.watched[download] {
-		progress := send(download, "progress")
-		received := int64(send(progress, "completedUnitCount"))
-		total := max(int64(send(progress, "totalUnitCount")),
-			// NSProgress counts -1 as unknown
-			0)
-		downloadProgress(w.h, d[0], d[1], received, total)
-	}
-}
-
-// forget drops a download that ended, its progress observers and the
-// reference keep took. The reference goes to the pool, not straight back:
-// cancel: may call the delegate synchronously, and WebKit still uses the
-// download while it does.
-func (k *downloadKeeper) forget(w *window, download id) {
-	if k.watched[download] {
-		delete(k.watched, download)
-		for _, key := range downloadProgressKeys {
-			send(download, "removeObserver:forKeyPath:", uintptr(w.delegate), uintptr(nsString(key)))
-		}
-	}
-	if k.held[download] {
-		delete(k.held, download)
-		autorelease(download)
-	}
-}
-
-// downloadFor returns w's WKDownload of url saved at path, or 0 when none
-// is running.
-func downloadFor(w *window, url, path string) id {
-	for d, dp := range w.downloads {
-		if dp[0] == url && dp[1] == path {
-			return d
-		}
-	}
-	return 0
-}
-
-// downloadProgress reports the progress of watched downloads, which
-// LinkDownloadControls is given.
-var downloadProgress platform.DownloadProgress
-
-// LinkDownloadControls returns the download controls of a window's or a
-// web view's page (platform.DownloadAction), when the app first controls
-// a download: no method of the backend reaches them, so that apps that
-// never do link none of them.
-func LinkDownloadControls(progress platform.DownloadProgress) func(p platform.Page, url, path string, action platform.DownloadAction) error {
-	downloadProgress = progress
-	if keptDownloads == nil {
-		keptDownloads = &downloadKeeper{held: map[id]bool{}, watched: map[id]bool{}}
-	}
-	return func(p platform.Page, url, path string, action platform.DownloadAction) error {
-		w, ok := p.(*window)
-		if !ok {
-			return platform.ErrUnsupported
-		}
-		return controlDownload(w, url, path, action)
-	}
-}
-
-// controlDownload cancels or watches a download. Pausing a WKDownload
-// would be cancel: keeping its resume data, then -[WKWebView
-// resumeDownloadFromResumeData:completionHandler:] (macOS 11.3+), which
-// hands a new WKDownload to re-key, set the delegate of and observe
-// again. MyGo does not do that yet, so pausing and resuming are
-// unsupported.
-func controlDownload(w *window, url, path string, action platform.DownloadAction) error {
-	if action == platform.DownloadPause || action == platform.DownloadResume {
-		return platform.ErrUnsupported
-	}
-	d := downloadFor(w, url, path)
-	if d == 0 {
-		return platform.ErrNoDownload
-	}
-	if action == platform.DownloadWatch {
-		keptDownloads.(*downloadKeeper).watch(w, d)
-		return nil
-	}
-	// cancel: takes a handler for the resume data; nil discards it.
-	send(d, "cancel:", 0)
-	// WKDownload does not tell its delegate that a cancel ended it (CI's
-	// macOS runner: no didFailWithError after cancel:), so the end is
-	// reported here, on the next main-loop turn so the KVO notification
-	// this may run inside finishes first. A delegate callback that ends it
-	// sooner finds the entry gone, and this finds it gone too: neither
-	// reports twice.
-	theBackend.post(func() {
-		if downloadFor(w, url, path) == d {
-			delete(w.downloads, d)
-			keptDownloads.forget(w, d)
-			w.h.DownloadFinished(url, path, platform.ErrDownloadCanceled)
-		}
-	})
-	return nil
-}
-
 func nsColor(c platform.Color) id {
 	return msgColor(class("NSColor"), sel("colorWithSRGBRed:green:blue:alpha:"),
 		float64(c.R)/255, float64(c.G)/255, float64(c.B)/255, float64(c.A)/255)
@@ -936,50 +532,27 @@ func (w *window) cleanup() {
 	}
 	w.closeWebViews()
 	w.closed = true
-	if contextWindow == w {
-		contextWindow = nil
-	}
 	w.releaseChildren()
 	b := w.b
-	w.stopObserving()
 	if w.trafficLights != nil {
 		send(w.win, "removeObserver:forKeyPath:", uintptr(w.delegate), uintptr(nsString("effectiveAppearance")))
 		w.watchTrafficLights([4]id{})
 	}
-	send(w.ucc, "removeScriptMessageHandlerForName:", uintptr(nsString("mygo")))
-	if w.opts.PictureInPicture {
-		send(w.ucc, "removeScriptMessageHandlerForName:", uintptr(nsString(pipHandler)))
-	}
-	send(w.ucc, "removeAllUserScripts")
-	send(w.web, "stopLoading")
-	send(w.web, "setNavigationDelegate:", 0)
-	send(w.web, "setUIDelegate:", 0)
 	if popover {
 		w.cleanupPopover()
 	}
 	delete(b.byDelegate, w.delegate)
-	delete(b.byWebView, w.web)
 	delete(b.byNSWindow, w.win)
 	w.endEnteringFullScreen()
 	if inputRegionClosed != nil {
 		inputRegionClosed(w)
 	}
 	w.forgetDrag()
-	w.mouseOrder.close()
-	release(w.ucc)
-	for _, j := range printJobs {
-		if j.w == w && j.cb != nil {
-			cb := j.cb
-			j.cb = nil
-			cb(nil, errDestroyed)
-		}
-	}
 	if w.surface != nil {
 		w.surface.destroy()
 	}
 	release(w.effect)
 	release(w.backing)
-	release(w.web)
 	release(w.view)
 	// AppKit is still closing the window; let the pool release it.
 	autorelease(w.delegate)
@@ -1010,8 +583,7 @@ func (w *window) orderOutClosing() {
 	}
 }
 
-func (w *window) Handle() uintptr        { return uintptr(w.win) }
-func (w *window) WebViewHandle() uintptr { return uintptr(w.web) }
+func (w *window) Handle() uintptr { return uintptr(w.win) }
 
 func (w *window) SetTitle(title string) {
 	withPool(func() { send(w.win, "setTitle:", uintptr(nsString(title))) })
@@ -1786,10 +1358,6 @@ func (w *window) SetBackgroundColor(c platform.Color) {
 		default:
 			send(w.win, "setBackgroundColor:", uintptr(nsColor(c)))
 		}
-		send(w.web, "setValue:forKey:", uintptr(nsBool(false)), uintptr(nsString("drawsBackground")))
-		if respondsTo(w.web, "setUnderPageBackgroundColor:") {
-			send(w.web, "setUnderPageBackgroundColor:", uintptr(nsColor(c)))
-		}
 	})
 }
 
@@ -1896,7 +1464,6 @@ func (w *window) SetVibrancy(material string) {
 			send(w.effect, "setAutoresizingMask:", nsViewWidthHeightSizable)
 			// Behind the page and a docked inspector.
 			send(w.view, "addSubview:positioned:relativeTo:", uintptr(w.effect), ^uintptr(0), 0) // NSWindowBelow
-			send(w.web, "setValue:forKey:", uintptr(nsBool(false)), uintptr(nsString("drawsBackground")))
 			w.roundEffect()
 			if glass {
 				w.clearForGlass()
@@ -2221,652 +1788,6 @@ func (w *window) watchTrafficLights(views [4]id) {
 	}
 }
 
-// Navigation.
-
-func (w *window) LoadURL(url string) {
-	w.programmatic = true
-	withPool(func() {
-		req := send(class("NSURLRequest"), "requestWithURL:", uintptr(nsURL(url)))
-		send(w.web, "loadRequest:", uintptr(req))
-	})
-}
-
-func (w *window) LoadHTML(html, baseURL string) {
-	w.programmatic = true
-	withPool(func() {
-		var base id
-		if baseURL != "" {
-			base = nsURL(baseURL)
-		}
-		send(w.web, "loadHTMLString:baseURL:", uintptr(nsString(html)), uintptr(base))
-	})
-}
-
-func (w *window) LoadFile(path, readAccessDir string) {
-	w.programmatic = true
-	withPool(func() {
-		send(w.web, "loadFileURL:allowingReadAccessToURL:", uintptr(fileURL(path)), uintptr(fileURL(readAccessDir)))
-	})
-}
-
-func (w *window) Reload(ignoreCache bool) {
-	if ignoreCache {
-		send(w.web, "reloadFromOrigin")
-	} else {
-		send(w.web, "reload")
-	}
-}
-
-func (w *window) StopLoading()       { send(w.web, "stopLoading") }
-func (w *window) GoBack()            { send(w.web, "goBack") }
-func (w *window) GoForward()         { send(w.web, "goForward") }
-func (w *window) CanGoBack() bool    { return sendBool(w.web, "canGoBack") }
-func (w *window) CanGoForward() bool { return sendBool(w.web, "canGoForward") }
-func (w *window) IsLoading() bool    { return sendBool(w.web, "isLoading") }
-
-func (w *window) URL() string {
-	var s string
-	withPool(func() { s = goString(send(send(w.web, "URL"), "absoluteString")) })
-	return s
-}
-
-// addUserScripts adds the user scripts of the options to the content
-// controller, and the title bar's after them. Pool required.
-func (w *window) addUserScripts(zoom float64) {
-	add := func(src string, injection uintptr, mainFrameOnly bool) {
-		script := send(send(class("WKUserScript"), "alloc"), "initWithSource:injectionTime:forMainFrameOnly:",
-			uintptr(nsString(src)), injection, boolArg(mainFrameOnly))
-		send(w.ucc, "addUserScript:", uintptr(script))
-		release(script)
-	}
-	for _, s := range w.opts.UserScripts {
-		injection := uintptr(0) // WKUserScriptInjectionTimeAtDocumentStart
-		if s.AtDocumentEnd {
-			injection = 1
-		}
-		add(s.Source, injection, !s.AllFrames)
-	}
-	if w.opts.PictureInPicture {
-		add(pipScript, 0, true)
-	}
-	if w.hiddenTitleBar() {
-		// After the bridge, which it tells: the room of the traffic lights.
-		add(bridge.TitleBarScript(w.TitleBar(), zoom), 0, true)
-	}
-}
-
-// SetUserScripts replaces the user scripts: a content controller can only
-// remove all of its scripts, so they are all added again.
-func (w *window) SetUserScripts(scripts []platform.UserScript) {
-	if w.ucc == 0 || w.closed {
-		return
-	}
-	w.opts.UserScripts = scripts
-	withPool(func() {
-		send(w.ucc, "removeAllUserScripts")
-		w.addUserScripts(w.Zoom())
-	})
-}
-
-func (w *window) Eval(js string) {
-	withPool(func() {
-		send(w.web, "evaluateJavaScript:completionHandler:", uintptr(nsString(js)), 0)
-	})
-}
-
-func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
-	if !respondsTo(w.web, "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:") {
-		cb("", errors.New("mygo: Eval requires macOS 11 or later"))
-		return
-	}
-	throwing := webKitConvertsWithJSC()
-	if throwing {
-		body = evalThrowing(body)
-	}
-	withPool(func() {
-		blk := newBlock(func(_ objc.Block, result id, err id) {
-			if err != 0 {
-				err := nsError(err)
-				if throwing {
-					res, err := evalResult(err)
-					cb(res, err)
-					return
-				}
-				cb("", err)
-				return
-			}
-			cb(goString(result), nil)
-		})
-		defer blk.Release()
-		send(w.web, "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:",
-			uintptr(nsString(body)), 0, 0, uintptr(send(class("WKContentWorld"), "pageWorld")), uintptr(blk))
-	})
-}
-
-// evalMark brackets the result of a function that CallAsyncFunction runs,
-// which the function throws rather than returns where WebKit turns a
-// returned value into an Objective-C object with JavaScriptCore on the
-// main thread, as it does script messages (webKitConvertsWithJSC): it
-// hands over the message of an exception as a string. It is the
-// process's own, out of reach of the page's scripts, which never see the
-// functions MyGo runs.
-var evalMark = func() string {
-	var b [12]byte
-	rand.Read(b[:])
-	return "mygo-eval-" + hex.EncodeToString(b[:]) + ";"
-}()
-
-// evalThrowing wraps the body of an async function to throw its result,
-// a string, between evalMark's.
-func evalThrowing(body string) string {
-	return "const r=await(async()=>{" + body + "\n})();throw " + strconv.Quote(evalMark) + "+r+" + strconv.Quote(evalMark)
-}
-
-// evalResult returns the result an evalThrowing function threw, which is
-// err, or err when the function failed.
-func evalResult(err error) (string, error) {
-	msg := err.Error()
-	i := strings.Index(msg, evalMark)
-	j := strings.LastIndex(msg, evalMark)
-	if i < 0 || j <= i {
-		return "", err
-	}
-	return msg[i+len(evalMark) : j], nil
-}
-
-func (w *window) SetZoom(f float64) { msgSetFloat(w.web, sel("setPageZoom:"), f) }
-func (w *window) Zoom() float64     { return msgFloat(w.web, sel("pageZoom")) }
-
-func (w *window) SetUserAgent(ua string) {
-	withPool(func() {
-		var s id
-		if ua != "" {
-			if suffix := w.opts.UserAgentSuffix; suffix != "" {
-				ua += " " + suffix
-			}
-			s = nsString(ua)
-		}
-		// An empty one restores the default user agent, which the
-		// configuration still appends its suffix to.
-		send(w.web, "setCustomUserAgent:", uintptr(s))
-		if ua == "" {
-			w.readDefaultAgent()
-		}
-	})
-}
-
-func (w *window) UserAgent() string {
-	var s string
-	withPool(func() {
-		s = goString(send(w.web, "customUserAgent"))
-		if s == "" {
-			s = w.defaultAgent()
-		}
-	})
-	return s
-}
-
-// ProcessID returns the web content process of the page from WebKit's
-// private -[WKWebView _webProcessIdentifier] (a pid_t), 0 when WebKit
-// doesn't answer it or runs no process for the page yet.
-func (w *window) ProcessID() int {
-	if !respondsTo(w.web, spiWebProcessIdentifier) {
-		return 0
-	}
-	return int(int32(send(w.web, spiWebProcessIdentifier)))
-}
-
-// GPUProcessID returns WebKit's GPU process from its private
-// -[WKWebView _gpuProcessIdentifier] (a pid_t), 0 when WebKit doesn't
-// answer it or hasn't started the process yet.
-func (w *window) GPUProcessID() int {
-	if !respondsTo(w.web, spiGPUProcessIdentifier) {
-		return 0
-	}
-	return int(int32(send(w.web, spiGPUProcessIdentifier)))
-}
-
-// IsAudible reports WebKit's private -[WKWebView _isPlayingAudio]
-// (macOS 10.13.4+), false when WebKit doesn't answer it.
-func (w *window) IsAudible() bool {
-	return respondsTo(w.web, spiIsPlayingAudio) && sendBool(w.web, spiIsPlayingAudio)
-}
-
-// wkMediaAudioMuted is _WKMediaAudioMuted, the bit of _WKMediaMutedState
-// (WKWebViewPrivate.h) that mutes the page's sound; the others mute its
-// capture devices, and are kept as they are.
-const wkMediaAudioMuted = 1 << 0
-
-// canMute reports whether WebKit answers the private selectors that mute
-// a page, as Safari mutes a tab (macOS 10.13+).
-func (w *window) canMute() bool {
-	return respondsTo(w.web, spiMediaMutedState) && respondsTo(w.web, spiSetPageMuted)
-}
-
-// wkMediaCaptureDevicesMuted is _WKMediaCaptureDevicesMuted, the bit of
-// _WKMediaMutedState that _mediaMutedState sets when the camera or the
-// microphone is muted, and with which _setPageMuted: mutes both.
-const wkMediaCaptureDevicesMuted = 1 << 1
-
-// SetAudioMuted sets the _WKMediaAudioMuted bit of the page's
-// _mediaMutedState with _setPageMuted:, or does nothing when WebKit
-// doesn't answer them. The other bits are kept, but one bit stands for
-// the camera and the microphone: when only one of them is muted
-// (captureMuted), the other is unmuted again after _setPageMuted: muted
-// both, so that the muted one is never live in between.
-func (w *window) SetAudioMuted(v bool) {
-	if !w.canMute() {
-		return
-	}
-	state := uintptr(send(w.web, spiMediaMutedState))
-	if v {
-		state |= wkMediaAudioMuted
-	} else {
-		state &^= wkMediaAudioMuted
-	}
-	send(w.web, spiSetPageMuted, state)
-	camera, microphone := w.captureMuted[platform.CaptureCamera], w.captureMuted[platform.CaptureMicrophone]
-	if state&wkMediaCaptureDevicesMuted != 0 && camera != microphone {
-		live := platform.CaptureCamera
-		if camera {
-			live = platform.CaptureMicrophone
-		}
-		w.setCaptureState(live, platform.CaptureActive)
-	}
-}
-
-func (w *window) IsAudioMuted() bool {
-	return w.canMute() && uintptr(send(w.web, spiMediaMutedState))&wkMediaAudioMuted != 0
-}
-
-// SetMemoryTarget does nothing: WKWebView has no memory target for a
-// page, WebKit trims its memory as the system asks.
-func (w *window) SetMemoryTarget(platform.MemoryTarget) {}
-
-// Suspend can't: WKWebView has no API to suspend a page.
-func (w *window) Suspend(cb func(error)) { cb(platform.ErrUnsupported) }
-func (w *window) Resume()                {}
-func (w *window) IsSuspended() bool      { return false }
-
-// captureKeys are the properties of WKWebView that tell the page's
-// capture, by platform.CaptureKind: the camera's and the microphone's
-// (macOS 12+), and WebKit's private _displayCaptureState (macOS 13+), all
-// key-value observable. Their values are WKMediaCaptureState's and
-// WKDisplayCaptureState's, none, active and muted, as
-// platform.CaptureState's.
-var captureKeys = [...]string{"cameraCaptureState", "microphoneCaptureState", spiDisplayCaptureState}
-
-// captureSetters change the capture of captureKeys: their completion
-// handler may be nil.
-var captureSetters = [...]string{
-	"setCameraCaptureState:completionHandler:",
-	"setMicrophoneCaptureState:completionHandler:",
-	spiSetDisplayCaptureState,
-}
-
-// CaptureState reports the captureKeys property of kind, CaptureNone when
-// WebKit doesn't answer it.
-func (w *window) CaptureState(kind platform.CaptureKind) platform.CaptureState {
-	if !respondsTo(w.web, captureKeys[kind]) {
-		return platform.CaptureNone
-	}
-	return platform.CaptureState(send(w.web, captureKeys[kind]))
-}
-
-// SetCaptureState changes the page's capture of kind with its
-// captureSetters method, while the page captures such a device, as
-// WebKitGTK's setters do: WebKit would otherwise keep a mute set before
-// the page captures. It does nothing when WebKit doesn't answer it.
-func (w *window) SetCaptureState(kind platform.CaptureKind, state platform.CaptureState) {
-	if w.CaptureState(kind) == platform.CaptureNone {
-		return
-	}
-	w.captureMuted[kind] = state == platform.CaptureMuted
-	w.setCaptureState(kind, state)
-}
-
-func (w *window) setCaptureState(kind platform.CaptureKind, state platform.CaptureState) {
-	if respondsTo(w.web, captureSetters[kind]) {
-		send(w.web, captureSetters[kind], uintptr(state), 0)
-	}
-}
-
-// captureChanged tells the handler of the page's capture of kind, which
-// WebKit observed changing.
-func (w *window) captureChanged(kind platform.CaptureKind) {
-	state := w.CaptureState(kind)
-	if state == platform.CaptureNone {
-		w.captureMuted[kind] = false
-	}
-	w.h.CaptureStateChanged(kind, state)
-}
-
-// TogglePictureInPicture moves the page's video into picture in picture,
-// or back, with WebKit's private -[WKWebView _togglePictureInPicture]
-// when _canTogglePictureInPicture says it can, else with the page's
-// script, which evaluateJavaScript runs as a user's gesture: it says no on
-// a Mac without a Touch Bar (a MacBook Air on macOS 27), where the script
-// works. It does nothing in a page without the option, where WebKit
-// refuses picture in picture.
-func (w *window) TogglePictureInPicture() {
-	if !w.opts.PictureInPicture {
-		return
-	}
-	if respondsTo(w.web, spiCanTogglePictureInPicture) && respondsTo(w.web, spiTogglePictureInPicture) &&
-		sendBool(w.web, spiCanTogglePictureInPicture) {
-		send(w.web, spiTogglePictureInPicture)
-		return
-	}
-	w.Eval(platform.TogglePictureInPicture)
-}
-
-// isPictureInPictureActive reports WebKit's private
-// -[WKWebView _isPictureInPictureActive], false when WebKit doesn't
-// answer it.
-func (w *window) isPictureInPictureActive() bool {
-	return respondsTo(w.web, spiIsPictureInPictureActive) && sendBool(w.web, spiIsPictureInPictureActive)
-}
-
-// PictureInPictureActive tells WebKit's _isPictureInPictureActive, which
-// knows of picture in picture through its media controls only, else the
-// page's document.pictureInPictureElement, which the script's sets.
-func (w *window) PictureInPictureActive(cb func(bool)) {
-	if w.isPictureInPictureActive() || !w.opts.PictureInPicture || w.closed {
-		cb(w.isPictureInPictureActive())
-		return
-	}
-	w.CallAsyncFunction(platform.PictureInPictureActive, func(s string, err error) {
-		cb(err == nil && s == "true")
-	})
-}
-
-// pipHandler is the name of the script message handler that pipScript
-// tells whether the page's document has a video in picture in picture.
-const pipHandler = "mygoPictureInPicture"
-
-// pipScript tells pipHandler, as the page shows and as a video of its
-// document goes into picture in picture or out of it, whether one is in.
-// WebKit's _isPictureInPictureActive knows only of its media controls'
-// picture in picture, not of requestPictureInPicture().
-const pipScript = `(() => {
-	const h = window.webkit.messageHandlers.` + pipHandler + `;
-	const tell = () => h.postMessage(String(!!document.pictureInPictureElement));
-	addEventListener("enterpictureinpicture", tell, true);
-	addEventListener("leavepictureinpicture", tell, true);
-	addEventListener("pageshow", tell);
-})()`
-
-// leavingPage runs as the page is about to navigate. WebKit restores a
-// page from its back/forward cache believing that the video it had in
-// picture in picture still is, so a page leaving with one is not kept
-// there: WebKit's private -[WKPreferences _setUsesPageCache:] turns the
-// cache off until a page leaves without one. Pages of windows without
-// PictureInPicture are cached as usual.
-func (w *window) leavingPage() {
-	if !w.opts.PictureInPicture || w.closed {
-		return
-	}
-	off := w.pipActive || w.isPictureInPictureActive()
-	if off == w.pageCacheOff {
-		return
-	}
-	prefs := send(send(w.web, "configuration"), "preferences")
-	if !respondsTo(prefs, spiSetUsesPageCache) {
-		return
-	}
-	w.pageCacheOff = off
-	send(prefs, spiSetUsesPageCache, boolArg(!off))
-}
-
-// SessionState returns WKWebView's interactionState (macOS 12+), which
-// is NSData of WebKit's own encoding of the back/forward list (its
-// _sessionStateData, which Safari keeps), nil before macOS 12 or when
-// WebKit gives something else.
-func (w *window) SessionState() []byte {
-	if !respondsTo(w.web, "interactionState") {
-		return nil
-	}
-	var b []byte
-	withPool(func() {
-		s := send(w.web, "interactionState")
-		if s != 0 && sendBool(s, "isKindOfClass:", uintptr(class("NSData"))) {
-			b = goBytes(s)
-		}
-	})
-	return b
-}
-
-// RestoreSessionState sets WKWebView's interactionState, which restores
-// the back/forward list and goes to its current item. WebKit ignores data
-// it can't decode, which leaves the list without a current item.
-func (w *window) RestoreSessionState(state []byte) bool {
-	if !respondsTo(w.web, "setInteractionState:") {
-		return false
-	}
-	var ok bool
-	withPool(func() {
-		send(w.web, "setInteractionState:", uintptr(nsData(state)))
-		item := send(send(w.web, "backForwardList"), "currentItem")
-		ok = item != 0
-		if ok && !occlusionVisible(w.win) && respondsTo(item, spiScrollPosition) {
-			w.restoredScroll = msgPoint(item, sel(spiScrollPosition))
-		}
-	})
-	return ok
-}
-
-// keepRestoredScroll keeps the scroll position WebKit restored as the
-// page RestoreSessionState brought back loaded, which WebKit puts back at
-// the top when the page's window first shows on screen after that (macOS
-// 26): in a window made hidden, and in one shown as it opens when the
-// page loads before the window server puts the window on screen. A
-// script in a world of its own puts the page back at its position when
-// the page next scrolls, to the top, before the user did anything; any
-// other scroll, the user's included, ends it. The position is the
-// private -[WKBackForwardListItem _scrollPosition] of the current item
-// RestoreSessionState left, looked up with respondsToSelector:; a page
-// whose history.scrollRestoration is "manual" keeps where it is.
-func (w *window) keepRestoredScroll() {
-	p := w.restoredScroll
-	w.restoredScroll = NSPoint{}
-	if p == (NSPoint{}) || w.closed {
-		return
-	}
-	js := fmt.Sprintf(keepScrollScript, int(p.X), int(p.Y))
-	withPool(func() {
-		send(w.web, "evaluateJavaScript:inFrame:inContentWorld:completionHandler:",
-			uintptr(nsString(js)), 0, uintptr(send(class("WKContentWorld"), "defaultClientWorld")), 0)
-	})
-}
-
-// keepScrollScript is keepRestoredScroll's, of the position x, y.
-const keepScrollScript = `(() => {
-	const x = %d, y = %d, inputs = ["keydown", "pointerdown", "wheel", "touchstart"];
-	if (history.scrollRestoration !== "auto") return;
-	const back = () => scrollX === 0 && scrollY === 0 && scrollTo(x, y);
-	const done = () => {
-		removeEventListener("scroll", scrolled);
-		for (const t of inputs) removeEventListener(t, done, true);
-	};
-	const scrolled = () => {
-		if (scrollX !== x || scrollY !== y) {
-			back();
-			done();
-		}
-	};
-	back();
-	addEventListener("scroll", scrolled);
-	for (const t of inputs) addEventListener(t, done, true);
-})()`
-
-// occlusionVisible tells that some of a window shows on screen, as the
-// window server last said.
-func occlusionVisible(win id) bool {
-	const occlusionStateVisible = 1 << 1
-	return sendInt(win, "occlusionState")&occlusionStateVisible != 0
-}
-
-func (w *window) inspector() id {
-	if !w.opts.DevTools || !respondsTo(w.web, spiInspector) {
-		return 0
-	}
-	return send(w.web, spiInspector)
-}
-
-func (w *window) OpenDevTools() {
-	if in := w.inspector(); in != 0 {
-		send(in, "show")
-	}
-}
-
-func (w *window) CloseDevTools() {
-	if in := w.inspector(); in != 0 {
-		send(in, "close")
-	}
-}
-
-func (w *window) IsDevToolsOpened() bool {
-	in := w.inspector()
-	return in != 0 && respondsTo(in, "isVisible") && sendBool(in, "isVisible")
-}
-
-func (w *window) CapturePage(cb func([]byte, error)) {
-	withPool(func() {
-		blk := newBlock(func(_ objc.Block, img id, err id) {
-			if err != 0 || img == 0 {
-				cb(nil, nsError(err))
-				return
-			}
-			withPool(func() { cb(pngFromImage(img), nil) })
-		})
-		defer blk.Release()
-		send(w.web, "takeSnapshotWithConfiguration:completionHandler:", 0, uintptr(blk))
-	})
-}
-
-// pngFromImage encodes an NSImage as PNG.
-func pngFromImage(img id) []byte {
-	tiff := send(img, "TIFFRepresentation")
-	rep := send(class("NSBitmapImageRep"), "imageRepWithData:", uintptr(tiff))
-	if rep == 0 {
-		return nil
-	}
-	data := send(rep, "representationUsingType:properties:", 4, uintptr(send(class("NSDictionary"), "dictionary")))
-	return goBytes(data)
-}
-
-// securityOrigin renders a WKSecurityOrigin like a URL origin.
-func securityOrigin(o id) string {
-	origin := goString(send(o, "protocol")) + "://" + goString(send(o, "host"))
-	if port := sendInt(o, "port"); port != 0 {
-		origin += ":" + strconv.Itoa(port)
-	}
-	return origin
-}
-
-// printJob is a print operation of PrintToPDF, by its context in
-// printJobs until it ends. One whose window closes may never end: WebKit
-// leaves it waiting for the page, so the window's cleanup gives cb
-// errDestroyed, and done releases what the job holds if it ends after all.
-type printJob struct {
-	w    *window
-	cb   func(pdf []byte, err error) // nil once it got its result
-	done func(success bool)
-}
-
-var printJobs = map[uintptr]*printJob{}
-
-var errDestroyed = errors.New("mygo: window has been destroyed")
-
-func (w *window) PrintToPDF(o platform.PDFOptions, cb func([]byte, error)) {
-	if !respondsTo(w.web, "printOperationWithPrintInfo:") {
-		cb(nil, errors.New("mygo: printing to PDF needs macOS 11 or later"))
-		return
-	}
-	f, err := os.CreateTemp("", "mygo-*.pdf")
-	if err != nil {
-		cb(nil, err)
-		return
-	}
-	path := f.Name()
-	f.Close()
-	withPool(func() {
-		info := autorelease(send(send(class("NSPrintInfo"), "sharedPrintInfo"), "copy"))
-		send(info, "setJobDisposition:", uintptr(appKitString("NSPrintSaveJob")))
-		url := send(class("NSURL"), "fileURLWithPath:", uintptr(nsString(path)))
-		send(send(info, "dictionary"), "setObject:forKey:", uintptr(url), uintptr(appKitString("NSPrintJobSavingURL")))
-		const points = 72
-		width, height := o.PageWidth, o.PageHeight
-		orientation := 0 // NSPaperOrientationPortrait
-		if o.Landscape {
-			width, height, orientation = height, width, 1
-		}
-		msgSetSize(info, sel("setPaperSize:"), NSSize{width * points, height * points})
-		send(info, "setOrientation:", uintptr(orientation))
-		msgSetFloat(info, sel("setTopMargin:"), o.MarginTop*points)
-		msgSetFloat(info, sel("setRightMargin:"), o.MarginRight*points)
-		msgSetFloat(info, sel("setBottomMargin:"), o.MarginBottom*points)
-		msgSetFloat(info, sel("setLeftMargin:"), o.MarginLeft*points)
-		send(info, "setHorizontalPagination:", 1) // fit the width, like browsers
-		send(info, "setVerticalPagination:", 0)   // as many pages as it takes
-		send(info, "setHorizontallyCentered:", 0)
-		send(info, "setVerticallyCentered:", 0)
-		// The preferences are shared with the configuration's copy. They are
-		// kept for the job, which may end after the window closed.
-		prefs := retain(send(send(w.web, "configuration"), "preferences"))
-		backgrounds := respondsTo(prefs, "setShouldPrintBackgrounds:") // macOS 13.3
-		printedBackgrounds := false
-		if backgrounds {
-			printedBackgrounds = sendBool(prefs, "shouldPrintBackgrounds")
-			send(prefs, "setShouldPrintBackgrounds:", boolArg(o.Background))
-		}
-		// Kept until it ran: nothing else holds on to it.
-		op := retain(send(w.web, "printOperationWithPrintInfo:", uintptr(info)))
-		send(op, "setShowsPrintPanel:", 0)
-		send(op, "setShowsProgressPanel:", 0)
-		msgSetRect(send(op, "view"), sel("setFrame:"), msgRect(w.web, sel("bounds")))
-		job := uintptr(len(printJobs) + 1)
-		for printJobs[job] != nil {
-			job++
-		}
-		j := &printJob{w: w, cb: cb}
-		j.done = func(success bool) {
-			release(op)
-			if backgrounds {
-				send(prefs, "setShouldPrintBackgrounds:", boolArg(printedBackgrounds))
-			}
-			release(prefs)
-			data, err := os.ReadFile(path)
-			os.Remove(path)
-			if j.cb == nil {
-				return
-			}
-			if err == nil && (!success || len(data) == 0) {
-				err = errors.New("mygo: printing to PDF failed")
-			}
-			j.cb(data, err)
-		}
-		printJobs[job] = j
-		// The app's delegate hears of the end, as the window's may be gone.
-		send(op, "runOperationModalForWindow:delegate:didRunSelector:contextInfo:", uintptr(w.win), uintptr(w.b.delegate),
-			uintptr(sel("mygoPrintOperationDidRun:success:contextInfo:")), job)
-	})
-}
-
-func (w *window) Print() {
-	if !respondsTo(w.web, "printOperationWithPrintInfo:") {
-		return
-	}
-	withPool(func() {
-		info := send(class("NSPrintInfo"), "sharedPrintInfo")
-		// Kept until it ran: nothing else holds on to it.
-		op := retain(send(w.web, "printOperationWithPrintInfo:", uintptr(info)))
-		view := send(op, "view")
-		msgSetRect(view, sel("setFrame:"), msgRect(w.web, sel("bounds")))
-		send(op, "runOperationModalForWindow:delegate:didRunSelector:contextInfo:", uintptr(w.win), 0, 0, 0)
-	})
-}
-
 // Coordinates: AppKit puts the origin at the bottom-left of the primary
 // screen, MyGo at its top-left.
 
@@ -2896,28 +1817,6 @@ func rectToMac(r platform.Rect) NSRect {
 	}
 }
 
-// draggedFiles returns the paths of the files on the pasteboard of a
-// drag.
-func draggedFiles(info id) []string {
-	var paths []string
-	withPool(func() {
-		opts := send(class("NSDictionary"), "dictionaryWithObject:forKey:", uintptr(nsBool(true)), uintptr(nsString("NSPasteboardURLReadingFileURLsOnlyKey")))
-		urls := send(send(info, "draggingPasteboard"), "readObjectsForClasses:options:", uintptr(nsArray(class("NSURL"))), uintptr(opts))
-		for _, u := range arrayItems(urls) {
-			if p := goString(send(send(u, "filePathURL"), "path")); p != "" {
-				paths = append(paths, p)
-			}
-		}
-	})
-	return paths
-}
-
-func (w *window) DroppedFiles() []string {
-	paths := w.dropped
-	w.dropped = nil
-	return paths
-}
-
 func (b *Backend) windowFor(delegate id) *window {
 	w := b.byDelegate[delegate]
 	if w == nil || w.closed {
@@ -2927,9 +1826,6 @@ func (b *Backend) windowFor(delegate id) *window {
 }
 
 func registerWindowClasses() {
-	// WebKit moves the keyboard out of a page past its ends through the
-	// window's key view loop: a web view in native UI gives it back to
-	// the content.
 	selectKeyView := func(class string, back bool) func(id, objc.SEL, id) {
 		return func(self id, cmd objc.SEL, view id) {
 			if w := webViewOf(view); w != nil && w.host != nil {
@@ -2979,7 +1875,7 @@ func registerWindowClasses() {
 
 	b := func() *Backend { return theBackend }
 	classDef("MyGoWindowDelegate", "NSObject",
-		[]string{"NSWindowDelegate", "WKNavigationDelegate", "WKUIDelegate", "WKScriptMessageHandler", "WKDownloadDelegate", "NSPopoverDelegate"},
+		[]string{"NSWindowDelegate", "NSPopoverDelegate"},
 		append(popoverDelegateMethods(), []objc.MethodDef{
 			// NSWindowDelegate
 			method("windowShouldClose:", func(self id, _ objc.SEL, sender id) bool {
@@ -2987,18 +1883,6 @@ func registerWindowClasses() {
 					return w.h.ShouldClose()
 				}
 				return true
-			}),
-			// WKUIDelegate (macOS 12): camera and microphone requests.
-			method("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:", func(self id, _ objc.SEL, web, origin, frame id, typ int, handler uintptr) {
-				const grant, deny = 1, 2 // WKPermissionDecision
-				decision := deny
-				if w := b().windowFor(self); w != nil {
-					kinds := map[int][]string{0: {"camera"}, 1: {"microphone"}, 2: {"camera", "microphone"}}[typ]
-					if w.h.PermissionRequested(kinds, securityOrigin(origin)) {
-						decision = grant
-					}
-				}
-				callBlock(handler, uintptr(decision))
 			}),
 			method("windowWillClose:", func(self id, _ objc.SEL, n id) {
 				if w := b().windowFor(self); w != nil {
@@ -3174,331 +2058,15 @@ func registerWindowClasses() {
 					w.hideLeftFullScreen() // still in it, but hidden all the same
 				}
 			}),
-
-			// WKScriptMessageHandler
-			method("userContentController:didReceiveScriptMessage:", func(self id, _ objc.SEL, ucc, msg id) {
-				w := b().windowFor(self)
-				if w == nil {
-					return
-				}
-				// The handler is reachable from every frame; only the
-				// page's own bridge may talk to Go.
-				if frame := send(msg, "frameInfo"); frame == 0 || !sendBool(frame, "isMainFrame") {
-					return
-				}
-				body := send(msg, "body")
-				if body == 0 || !sendBool(body, "isKindOfClass:", uintptr(class("NSString"))) {
-					return
-				}
-				if goString(send(msg, "name")) == pipHandler {
-					w.pipActive = goString(body) == "true"
-					return
-				}
-				w.h.Message(goString(body))
-			}),
-
-			// Key-value observing of the page title, its sound and
-			// capture, and the window's appearance.
 			method("observeValueForKeyPath:ofObject:change:context:", func(self id, _ objc.SEL, keyPath, object, change id, ctx uintptr) {
 				w := b().windowFor(self)
 				if w == nil {
 					return
 				}
-				// Both private keys are empty in an App Store build.
-				switch key := goString(keyPath); {
-				case key == "title":
-					w.h.TitleChanged(goString(send(w.web, "title")))
-				case key == "":
-				case key == spiIsPlayingAudio:
-					w.h.AudibleChanged(w.IsAudible())
-				case key == "cameraCaptureState":
-					w.captureChanged(platform.CaptureCamera)
-				case key == "microphoneCaptureState":
-					w.captureChanged(platform.CaptureMicrophone)
-				case key == spiDisplayCaptureState:
-					w.captureChanged(platform.CaptureDisplay)
-				case key == "effectiveAppearance":
+				if goString(keyPath) == "effectiveAppearance" {
 					// AppKit lays the title bar out again after telling us.
 					b().post(w.layoutTrafficLights)
-				default:
-					if k := keptDownloads; k != nil {
-						k.progressed(w, object)
-					}
 				}
-			}),
-
-			// WKNavigationDelegate
-			method("webView:decidePolicyForNavigationAction:decisionHandler:", func(self id, _ objc.SEL, web, action id, handler uintptr) {
-				// A link with the download attribute (macOS 11.3).
-				if respondsTo(action, "shouldPerformDownload") && sendBool(action, "shouldPerformDownload") {
-					callBlock(handler, 2) // WKNavigationActionPolicyDownload
-					return
-				}
-				allow := true
-				if w := b().windowFor(self); w != nil {
-					frame := send(action, "targetFrame")
-					navType := sendInt(action, "navigationType")
-					// WKNavigationType: link, form, back/forward, reload, …
-					nav := platform.Navigation{
-						URL:           goString(send(send(send(action, "request"), "URL"), "absoluteString")),
-						IsMainFrame:   frame != 0 && sendBool(frame, "isMainFrame"),
-						UserInitiated: userInitiated(action, navType),
-						Unasked:       navType == 2 || navType == 3,
-						Reload:        navType == 3,
-					}
-					if nav.IsMainFrame && w.programmatic {
-						w.programmatic = false
-						nav.Unasked = true
-					}
-					allow = w.h.WillNavigate(nav)
-					if allow && nav.IsMainFrame {
-						w.leavingPage()
-					}
-				}
-				callBlock(handler, boolArg(allow))
-			}),
-			// Responses the page cannot show, or sent as attachments, are
-			// downloads (macOS 11.3).
-			method("webView:decidePolicyForNavigationResponse:decisionHandler:", func(self id, _ objc.SEL, web, nav id, handler uintptr) {
-				const cancel, allow, download = 0, 1, 2 // WKNavigationResponsePolicy
-				resp := send(nav, "response")
-				url := goString(send(send(resp, "URL"), "absoluteString"))
-				disposition, custom := schemeDispositions[url]
-				if !custom && respondsTo(resp, "allHeaderFields") {
-					disposition = goString(send(send(resp, "allHeaderFields"), "objectForKey:", uintptr(nsString("Content-Disposition"))))
-				}
-				attachment := strings.HasPrefix(strings.ToLower(strings.TrimSpace(disposition)), "attachment")
-				switch {
-				case !attachment && sendBool(nav, "canShowMIMEType"):
-					callBlock(handler, allow)
-				case custom:
-					// WebKit cannot turn what a scheme handler serves into a
-					// download: serve it again into one.
-					callBlock(handler, cancel)
-					if w := b().windowFor(self); w != nil {
-						w.h.SchemeDownload(url)
-					}
-				case hasClass("WKDownload"):
-					callBlock(handler, download)
-				default:
-					callBlock(handler, cancel)
-				}
-			}),
-			method("webView:navigationAction:didBecomeDownload:", func(self id, _ objc.SEL, web, action, download id) {
-				send(download, "setDelegate:", uintptr(self))
-			}),
-			method("webView:navigationResponse:didBecomeDownload:", func(self id, _ objc.SEL, web, nav, download id) {
-				send(download, "setDelegate:", uintptr(self))
-			}),
-			// WKDownloadDelegate.
-			method("download:decideDestinationUsingResponse:suggestedFilename:completionHandler:", func(self id, _ objc.SEL, download, resp, suggested id, handler uintptr) {
-				w := b().windowFor(self)
-				if w == nil {
-					callBlock(handler, 0)
-					return
-				}
-				url := goString(send(send(send(download, "originalRequest"), "URL"), "absoluteString"))
-				path := w.h.DownloadStarted(url, goString(suggested))
-				if path == "" {
-					callBlock(handler, 0) // cancels the download
-					return
-				}
-				os.Remove(path) // WebKit refuses to replace a file
-				w.downloads[download] = [2]string{url, path}
-				if k := keptDownloads; k != nil {
-					k.keep(w, download)
-				}
-				withPool(func() { callBlock(handler, uintptr(send(class("NSURL"), "fileURLWithPath:", uintptr(nsString(path))))) })
-			}),
-			method("downloadDidFinish:", func(self id, _ objc.SEL, download id) {
-				if w := b().windowFor(self); w != nil {
-					if d, ok := w.downloads[download]; ok {
-						delete(w.downloads, download)
-						if k := keptDownloads; k != nil {
-							k.forget(w, download)
-						}
-						w.h.DownloadFinished(d[0], d[1], nil)
-					}
-				}
-			}),
-			method("download:didFailWithError:resumeData:", func(self id, _ objc.SEL, download, nserr, resume id) {
-				if w := b().windowFor(self); w != nil {
-					if d, ok := w.downloads[download]; ok {
-						delete(w.downloads, download)
-						if k := keptDownloads; k != nil {
-							k.forget(w, download)
-						}
-						w.h.DownloadFinished(d[0], d[1], errors.New(goString(send(nserr, "localizedDescription"))))
-					}
-				}
-			}),
-			method("webView:didStartProvisionalNavigation:", func(self id, _ objc.SEL, web, nav id) {
-				if w := b().windowFor(self); w != nil {
-					w.provisionalURL = w.URL()
-					w.h.NavigationStarted(w.provisionalURL)
-				}
-			}),
-			method("webView:didCommitNavigation:", func(self id, _ objc.SEL, web, nav id) {
-				if w := b().windowFor(self); w != nil {
-					w.readDefaultAgent()
-					w.h.NavigationCommitted(w.URL())
-				}
-			}),
-			method("webView:didFinishNavigation:", func(self id, _ objc.SEL, web, nav id) {
-				if w := b().windowFor(self); w != nil {
-					w.keepRestoredScroll()
-					w.h.LoadFinished()
-				}
-			}),
-			method("webView:didFailProvisionalNavigation:withError:", func(self id, _ objc.SEL, web, nav, err id) {
-				if w := b().windowFor(self); w != nil {
-					w.restoredScroll = NSPoint{}
-					w.loadFailed(err, w.provisionalURL)
-				}
-			}),
-			method("webView:didFailNavigation:withError:", func(self id, _ objc.SEL, web, nav, err id) {
-				if w := b().windowFor(self); w != nil {
-					w.restoredScroll = NSPoint{}
-					w.loadFailed(err, w.URL())
-				}
-			}),
-			// HTTP sign-in and server certificates (auth.go).
-			method("webView:didReceiveAuthenticationChallenge:completionHandler:", func(self id, _ objc.SEL, web, challenge id, handler uintptr) {
-				if w := b().windowFor(self); w != nil {
-					w.authChallenge(challenge, handler)
-				} else {
-					callBlock(handler, authDefault, 0)
-				}
-			}),
-			method("webViewWebContentProcessDidTerminate:", func(self id, _ objc.SEL, web id) {
-				if w := b().windowFor(self); w != nil {
-					w.mouseOrder.clear()
-					w.h.RenderProcessGone("terminated")
-				}
-			}),
-
-			// WKUIDelegate
-			method("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:", func(self id, _ objc.SEL, web, cfg, action, features id) id {
-				w := b().windowFor(self)
-				if w == nil {
-					return 0
-				}
-				num := func(key string) int {
-					if n := send(features, key); n != 0 {
-						return sendInt(n, "integerValue")
-					}
-					return 0
-				}
-				req := platform.NewWindowRequest{
-					URL:    goString(send(send(send(action, "request"), "URL"), "absoluteString")),
-					X:      num("x"),
-					Y:      num("y"),
-					Width:  num("width"),
-					Height: num("height"),
-					// The action of the link, or of window.open(), whose
-					// WKNavigationType is "other".
-					UserInitiated: userInitiated(action, sendInt(action, "navigationType")),
-					Native:        uintptr(cfg),
-				}
-				child, ok := w.h.NewWindow(req).(*window)
-				if !ok || child == nil {
-					return 0
-				}
-				return child.web
-			}),
-			method("webViewDidClose:", func(self id, _ objc.SEL, web id) {
-				if w := b().windowFor(self); w != nil {
-					w.h.ClosedByPage()
-				}
-			}),
-			method("webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:", func(self id, _ objc.SEL, web, message, frame id, handler uintptr) {
-				w := b().windowFor(self)
-				jsAlert(w, goString(message), handler)
-			}),
-			method("webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:", func(self id, _ objc.SEL, web, message, frame id, handler uintptr) {
-				w := b().windowFor(self)
-				jsConfirm(w, goString(message), handler)
-			}),
-			method("webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:", func(self id, _ objc.SEL, web, prompt, defaultText, frame id, handler uintptr) {
-				w := b().windowFor(self)
-				jsPrompt(w, goString(prompt), goString(defaultText), handler)
-			}),
-			method("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:", func(self id, _ objc.SEL, web, params, frame id, handler uintptr) {
-				w := b().windowFor(self)
-				if w == nil {
-					callBlock(handler, 0)
-					return
-				}
-				if w.h.HandlesFileChooser() && handleFileChooser != nil {
-					handleFileChooser(w, params, handler)
-					return
-				}
-				jsFileInput(w, params, handler)
 			}),
 		}...))
-}
-
-// userInitiated reports whether a user's gesture started a navigation
-// action. WebKit's private -[WKNavigationAction _isUserInitiated] knows,
-// a click whose handler navigates or calls window.open() included;
-// without it, the action's WKNavigationType says, a link or a form,
-// which misses those.
-func userInitiated(action id, navType int) bool {
-	if respondsTo(action, spiIsUserInitiated) {
-		return sendBool(action, spiIsUserInitiated)
-	}
-	return navType == 0 || navType == 1 // WKNavigationTypeLinkActivated, FormSubmitted
-}
-
-// loadFailed reports a failed load of the URL its error names: the
-// string or the NSURL, which is all WebKit keeps of a certificate error;
-// else of fallback.
-func (w *window) loadFailed(err id, fallback string) {
-	code := sendInt(err, "code")
-	// Cancelled (-999) and "frame load interrupted" (102) happen when a
-	// navigation is replaced or denied; they are not failures.
-	if code == -999 || code == 102 {
-		return
-	}
-	var url, desc string
-	withPool(func() {
-		info := send(err, "userInfo")
-		url = goString(send(info, "objectForKey:", uintptr(nsString("NSErrorFailingURLStringKey"))))
-		if u := send(info, "objectForKey:", uintptr(nsString("NSErrorFailingURLKey"))); url == "" && u != 0 && sendBool(u, "isKindOfClass:", uintptr(class("NSURL"))) {
-			url = goString(send(u, "absoluteString"))
-		}
-		desc = goString(send(err, "localizedDescription"))
-	})
-	if url == "" {
-		url = fallback
-	}
-	w.h.LoadFailed(url, code, desc)
-}
-
-// registerWebViewClass registers the web view's class, a subclass of
-// WKWebView, as WebKit is opened (openWebKit).
-func registerWebViewClass() {
-	methods := append(webViewMethods(), contextMenuMethods()...)
-	methods = append(methods, mouseOrderMethods()...)
-	methods = append(methods, []objc.MethodDef{
-		method("mouseDown:", func(self id, cmd objc.SEL, ev id) {
-			if w := theBackend.byWebView[self]; w != nil {
-				if w.host != nil {
-					w.pressed(ev, 0)
-				}
-				// A web view's page drags the window it is in (StartDrag).
-				w.top().pressedLeft(ev)
-			}
-			mouseEventSuper(self, cmd, ev)
-		}),
-		// Files dropped on the page: the page gets File objects, the app
-		// their paths.
-		method("performDragOperation:", func(self id, cmd objc.SEL, info id) bool {
-			if w := theBackend.byWebView[self]; w != nil {
-				w.dropped = draggedFiles(info)
-			}
-			return byte(sendSuper(self, "MyGoWebView", cmd, uintptr(info))) != 0
-		}),
-	}...)
-	classDef("MyGoWebView", "WKWebView", nil, methods)
 }

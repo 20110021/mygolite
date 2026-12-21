@@ -398,11 +398,6 @@ func (d *dmViewport) hitTest(wp uintptr) {
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	procScreenToClient.Call(d.s.hwnd, uintptr(unsafe.Pointer(&pt)))
-	if s := d.s; s.layer != nil {
-		if v := s.webViewAt(s.toDIP(pt.X), s.toDIP(pt.Y)); v != nil && !v.closed && !v.opts.ScrollToContainer {
-			return
-		}
-	}
 	d.at = pt
 	comCall(d.viewport, dmViewportSetContact, uintptr(id))
 }

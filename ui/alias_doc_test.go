@@ -92,11 +92,6 @@ func TestAliasesListTheirMethods(t *testing.T) {
 				if doc == "" {
 					doc = gd.Doc.Text()
 				}
-				// NativeWebView's method is MyGo's own, taking a window's
-				// connection, for no app to call.
-				if ts.Name.Name == "NativeWebView" {
-					continue
-				}
 				for _, m := range methodsOf(dir, sel.Sel.Name) {
 					if !strings.Contains(doc, "\t"+m+"(") && !strings.Contains(doc, "\t"+m+"[") {
 						t.Errorf("the doc of %s does not list its method %s", ts.Name.Name, m)

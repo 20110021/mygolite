@@ -103,67 +103,6 @@ func TestCopyFile(t *testing.T) {
 	}
 }
 
-// TestResolveFile checks how the file a page shows is found: an absolute
-// path is the file itself, and a relative one is looked for in the
-// working directory, then next to the executable.
-func TestResolveFile(t *testing.T) {
-	dir := t.TempDir()
-	page := filepath.Join(dir, "page.html")
-	if err := os.WriteFile(page, []byte("<html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := resolveFile(page)
-	if err != nil {
-		t.Fatalf("resolveFile: %v", err)
-	}
-	if got != page {
-		t.Errorf("an absolute path = %q, want %q", got, page)
-	}
-
-	// An absolute path that is not there is an error.
-	if _, err := resolveFile(filepath.Join(dir, "missing.html")); err == nil {
-		t.Error("an absolute path that is not there did not fail")
-	}
-
-	// A relative path is looked for in the working directory.
-	t.Chdir(dir)
-	if err := os.WriteFile("relative.html", []byte("<html>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err = resolveFile("relative.html")
-	if err != nil {
-		t.Fatalf("resolveFile: %v", err)
-	}
-	if !sameFile(t, got, filepath.Join(dir, "relative.html")) {
-		t.Errorf("a relative path = %q, want the file of the working directory", got)
-	}
-
-	// A relative path that is nowhere is an error.
-	if _, err := resolveFile("missing.html"); err == nil {
-		t.Error("a relative path that is nowhere did not fail")
-	}
-
-	// And next to the executable, as an app's bundled file is.
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := "next-to-the-executable.html"
-	exeFile := filepath.Join(filepath.Dir(exe), name)
-	if err := os.WriteFile(exeFile, []byte("<html>"), 0o644); err != nil {
-		t.Logf("the executable's directory is not writable: %v", err)
-		return
-	}
-	t.Cleanup(func() { os.Remove(exeFile) })
-	got, err = resolveFile(name)
-	if err != nil {
-		t.Fatalf("resolveFile: %v", err)
-	}
-	if !sameFile(t, got, exeFile) {
-		t.Errorf("a relative path = %q, want the file next to the executable", got)
-	}
-}
-
 // sameFile reports whether two paths are the same file, as a path that
 // passes through a symbolic link is not the same string.
 func sameFile(t *testing.T, a, b string) bool {

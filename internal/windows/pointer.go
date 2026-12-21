@@ -220,7 +220,7 @@ type penStep struct {
 // pen came down.
 func (s *surface) penMessage(m uint32, p pointerSample, history []pointerPenInfo, frequency uint64) {
 	waiting := slices.ContainsFunc(s.pen, func(step penStep) bool { return step.kind == platform.PointerDown })
-	pressed := s.buttons != 0 || s.webCapture != nil
+	pressed := s.buttons != 0
 	switch {
 	case m == wmPointerDown && !pressed:
 		s.pen = append(s.pen, penStep{p, platform.PointerDown})
@@ -461,9 +461,6 @@ func (s *surface) fingerMessage(m uint32, wp uintptr, x, y, pressure float64, t 
 // StartDrag makes the system's move, which a tap, pressing only as the
 // finger lifts, could not start.
 func (s *surface) leavesFinger(x, y float64) bool {
-	if s.layer != nil && s.webViewAt(x, y) != nil {
-		return true
-	}
 	return s.send(platform.SurfaceEvent{Kind: platform.DragRegionAt, X: x, Y: y})
 }
 

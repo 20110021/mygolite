@@ -4,7 +4,6 @@ package mygo
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -224,110 +223,6 @@ func TestDocumentReadOnly(t *testing.T) {
 	}
 	if len(asked.all()) != 1 || !d.IsEdited() {
 		t.Fatalf("asked %q, edited %v", asked.all(), d.IsEdited())
-	}
-}
-
-// The service's methods act on the document of the window that calls:
-// they save, save as, duplicate, rename, move and revert it, and fail
-// for a window that shows none of its documents.
-func TestDocumentServiceFlows(t *testing.T) {
-	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
-	serviceRuns++
-	note := fmt.Sprintf("Note%d", serviceRuns)
-	if err := bind(note, ds.Service(), false); err != nil {
-		t.Fatal(err)
-	}
-	path := writeTemp(t, "page.txt", "from Go")
-	d, _ := ds.Open(path)
-	fw := fakeWindow(d.Window())
-	onMain(func() { fw.H.NavigationCommitted("about:blank") })
-	page(fw, `{"t":"dom-ready"}`)
-
-	// Save writes the file.
-	call(t, fw, 1, note+".SetContent", "edited")
-	if r := call(t, fw, 2, note+".Save"); r["ok"] == false {
-		t.Fatalf("save: %v", r["e"])
-	}
-	if readString(t, path) != "edited" || d.IsEdited() {
-		t.Fatalf("file %q, edited %v", readString(t, path), d.IsEdited())
-	}
-
-	// SaveAs asks, and a cancel fails the call and keeps the edits.
-	asked := 0
-	onMain(func() {
-		fb.OnSaveDialog = func(*platform.SaveDialogOptions) string { asked++; return "" }
-	})
-	call(t, fw, 3, note+".SetContent", "more")
-	if r := call(t, fw, 4, note+".SaveAs"); r["ok"] != false {
-		t.Fatalf("a canceled save-as succeeded: %v", r)
-	}
-	if asked != 1 || !d.IsEdited() || d.Path() != path {
-		t.Fatalf("asked %d, edited %v, path %s", asked, d.IsEdited(), d.Path())
-	}
-
-	// Duplicate opens a copy in a window of its own.
-	var dup *Document[string]
-	if r := call(t, fw, 5, note+".Duplicate"); r["ok"] == false {
-		t.Fatalf("duplicate: %v", r["e"])
-	}
-	for _, e := range ds.Documents() {
-		if e.Name() == "page copy" {
-			dup = e
-		}
-	}
-	if dup == nil || dup.Content() != "more" || dup.Path() != "" || !dup.IsEdited() {
-		t.Fatalf("the copy is %v", dup)
-	}
-	dup.SetEdited(false)
-
-	// Rename asks for a name and takes the file with it.
-	onMain(func() {
-		fb.OnSaveDialog = func(*platform.SaveDialogOptions) string {
-			return filepath.Join(filepath.Dir(path), "renamed.txt")
-		}
-	})
-	if r := call(t, fw, 6, note+".Rename"); r["ok"] == false {
-		t.Fatalf("rename: %v", r["e"])
-	}
-	renamed := filepath.Join(filepath.Dir(path), "renamed.txt")
-	if d.Path() != renamed || readString(t, renamed) != "edited" {
-		t.Fatalf("renamed to %s, file %q", d.Path(), readString(t, renamed))
-	}
-
-	// MoveTo asks for a folder and moves the file there.
-	dir := t.TempDir()
-	onMain(func() {
-		fb.OnOpenDialog = func(*platform.OpenDialogOptions) []string { return []string{dir} }
-	})
-	if r := call(t, fw, 7, note+".MoveTo"); r["ok"] == false {
-		t.Fatalf("move: %v", r["e"])
-	}
-	if d.Path() != filepath.Join(dir, "renamed.txt") {
-		t.Fatalf("moved to %s", d.Path())
-	}
-
-	// Revert asks, and a cancel keeps the edits; the answer reads the
-	// file again.
-	a := answer("Cancel")
-	call(t, fw, 8, note+".SetContent", "changed")
-	if r := call(t, fw, 9, note+".Revert"); r["ok"] != false {
-		t.Fatalf("a canceled revert succeeded: %v", r)
-	}
-	if d.Content() != "changed" || len(a.all()) != 1 {
-		t.Fatalf("content %q, asked %q", d.Content(), a.all())
-	}
-	a2 := answer("Revert")
-	if r := call(t, fw, 10, note+".Revert"); r["ok"] == false {
-		t.Fatalf("revert: %v", r["e"])
-	}
-	if d.Content() != "edited" || d.IsEdited() || len(a2.all()) != 1 {
-		t.Fatalf("content %q, edited %v, asked %q", d.Content(), d.IsEdited(), a2.all())
-	}
-
-	// A window that shows none of the service's documents fails.
-	_, other := readyWindow(t, WindowOptions{})
-	if r := call(t, other, 11, note+".Content"); r["ok"] != false {
-		t.Fatalf("a window without a document: %v", r)
 	}
 }
 

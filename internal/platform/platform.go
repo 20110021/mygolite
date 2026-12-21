@@ -1,6 +1,5 @@
 // Package platform defines the contract between the public mygo API and the
-// native backends (WKWebView on macOS, WebKitGTK on Linux, WebView2 on
-// Windows).
+// native backends (AppKit, GTK and Win32).
 //
 // Threading rules: unless a method says otherwise it must be called on the
 // main (UI) thread, and every handler callback is invoked on the main thread.
@@ -8,28 +7,11 @@
 package platform
 
 import (
-	"context"
 	"errors"
-	"io"
 	"time"
 
 	"github.com/egoist/mygo/transfer"
 )
-
-// ErrDownloadCanceled is the cause a download the app canceled ends with;
-// mygo.ErrDownloadCanceled equals it, so a backend reports the cancel with
-// it and the core does not wrap it twice.
-var ErrDownloadCanceled error = DownloadError("mygo: download canceled")
-
-// ErrNoDownload is what download controls (DownloadAction) return for a
-// download that is not running.
-var ErrNoDownload error = DownloadError("mygo: no such download in progress")
-
-// DownloadError is an error of downloads: a type, so that its values are
-// static data rather than what every app's initialization makes.
-type DownloadError string
-
-func (e DownloadError) Error() string { return string(e) }
 
 // ErrUnsupported is returned by features the current backend cannot provide.
 // It is errors.ErrUnsupported too (errors.Is), which apps check.
@@ -49,11 +31,6 @@ type unsupportedMessage string
 
 func (e unsupportedMessage) Error() string { return string(e) }
 func (unsupportedMessage) Unwrap() error   { return ErrUnsupported }
-
-// ErrNavigated is what CallAsyncFunction fails with when the document the
-// body ran in went away before it answered, and what Page.Eval returns
-// then.
-var ErrNavigated = errors.New("mygo: the page navigated away before it answered")
 
 // ErrNotificationsDenied is what ShowNotification fails with when the user
 // does not allow the app to show notifications.
@@ -127,7 +104,6 @@ type Backend interface {
 	Theme() Theme
 	Power() Power
 	Network() Network
-	NowPlaying() NowPlaying
 	// Secrets may be called before Init, from any goroutine.
 	Secrets() Secrets
 	// Applications lists the applications installed on the computer.
@@ -164,13 +140,6 @@ type Backend interface {
 	// RemoveAllNotifications removes the app's notifications, on macOS
 	// those of earlier runs too.
 	RemoveAllNotifications()
-
-	// WebViewAvailable reports whether the system webview is there, and so
-	// whether windows showing web pages can work: WKWebView on macOS,
-	// WebKitGTK on Linux, the WebView2 Runtime on Windows. A window showing
-	// native UI needs none, so an app whose windows all do runs without one.
-	// It may be called before Init, from any goroutine.
-	WebViewAvailable() bool
 }
 
 // WindowStateWindow is a window whose bounds in DIPs change with the
@@ -249,9 +218,6 @@ type AppOptions struct {
 	// ActivationPolicy is "regular" (default), "accessory" or "prohibited".
 	// Only meaningful on macOS.
 	ActivationPolicy string
-	// DMABUFRenderer is "off" (or ""), "on" or "auto": whether WebKitGTK
-	// may draw with its DMA-BUF renderer. Only meaningful on Linux.
-	DMABUFRenderer string
 	// Background starts the app without bringing it to the front, as
 	// `mygo dev -background` asks: on macOS, where an executable that is
 	// no bundle is brought there as it starts, it does not activate, and
@@ -298,9 +264,6 @@ type AppHandler interface {
 	// for apps has for one, as it writes them, "" when it bound none.
 	HotkeyBound(id int, keys string)
 	NotificationClicked(id string)
-	// MediaCommand reports a media key or a remote command for what
-	// NowPlaying shows; position is where MediaSeek asks to go.
-	MediaCommand(cmd MediaCommand, position time.Duration)
 	// MemoryWarning reports that the system is short of memory, on the
 	// systems that say: phones end apps that keep too much.
 	MemoryWarning()
@@ -331,31 +294,6 @@ type AppController interface {
 	SetDockIcon(png []byte) error
 	// SetDockMenu sets the menu of the Dock icon (macOS); nil removes it.
 	SetDockMenu(m *Menu)
-	// NewDataStore makes a website data store other than the default one
-	// (mygo.Session), which WindowOptions.DataStore and the calls below
-	// take. The core makes one store per session and closes it with
-	// DataStore.Close.
-	NewDataStore(opts DataStoreOptions) (DataStore, error)
-	// ClearBrowsingData deletes the data of types pages stored in store,
-	// nil for the default one; done runs on the main thread.
-	ClearBrowsingData(store DataStore, types SiteData, done func(error))
-	// Cookie operations address store, nil for the default page store.
-	// Calls and exactly-once completions run on main; ListCookies returns
-	// independent Go values: every cookie, or with an http or https url
-	// the cookies a request to it sends (CookieMatchesURL where the engine
-	// cannot tell).
-	ListCookies(store DataStore, url string, done func([]Cookie, error))
-	SetCookie(store DataStore, cookie Cookie, done func(error))
-	DeleteCookie(store DataStore, key CookieKey, done func(error))
-	ClearCookies(store DataStore, done func(error))
-	// CompileContentRules makes a content rule list of rules, in WebKit's
-	// content blocker JSON format: it loads the list kept as identifier
-	// (ContentRulesIdentifier) where the engine keeps compiled lists,
-	// else compiles rules, keeps the list as identifier and removes the
-	// lists kept for id under other identifiers (StaleContentRules).
-	// done runs on the main thread exactly once, with a handle
-	// Page.SetContentRules takes.
-	CompileContentRules(id, identifier, rules string, done func(list any, err error))
 	ShowAboutPanel(opts AboutPanelOptions)
 	// PreferredLanguages returns the languages the user reads, most
 	// preferred first, as the system's settings list them, in the forms
@@ -521,58 +459,8 @@ type WindowOptions struct {
 	// above the windows of all apps on the current workspace, full-screen
 	// ones included, out of the taskbar and the app switcher, and on macOS
 	// takes the keyboard without activating the app.
-	Panel bool
-
-	// UserScripts are injected into every page, in order.
-	UserScripts []UserScript
-	// Schemes lists the custom protocols the webview must route to
-	// WindowHandler.SchemeRequest.
-	Schemes  []string
+	Panel    bool
 	DevTools bool
-	// UserAgent overrides the user agent of the webview.
-	UserAgent string
-	// UserAgentSuffix is appended to UserAgent, or to the webview's own
-	// user agent, after a space. The public package trims it.
-	UserAgentSuffix string
-	Zoom            float64
-	// TabFocusesLinks makes Tab reach links and form controls that are not
-	// text fields (macOS, WKPreferences.tabFocusesLinks); the other
-	// platforms reach them already.
-	TabFocusesLinks bool
-	// NoBackgroundThrottling keeps the page running at full speed while
-	// its window is hidden, minimized or covered
-	// (mygo.PageOptions.BackgroundThrottling): its timers unthrottled, its
-	// process at the priority of a visible one.
-	NoBackgroundThrottling bool
-	// Autoplay lets the page play audible media without a user gesture
-	// (mygo.PageOptions.Autoplay).
-	Autoplay bool
-	// PictureInPicture lets the page's videos go into picture in picture
-	// (macOS, WebKit's private _allowsPictureInPictureMediaPlayback);
-	// WebView2 lets them already, and WebKitGTK has none.
-	PictureInPicture bool
-	// SwipeNavigation lets a swipe go back and forward through the page's
-	// history (mygo.PageOptions.SwipeNavigation).
-	SwipeNavigation bool
-	// PinchZoom lets a pinch magnify the page; the backends turn it off
-	// where their webview has it on by default (mygo.PageOptions.PinchZoom).
-	PinchZoom bool
-	// ZoomControl lets the user zoom the page with the wheel and the
-	// browser's zoom keys, where the webview has them (Windows,
-	// mygo.PageOptions.ZoomControl); the backend reports the zoom
-	// through WindowHandler.ZoomChanged.
-	ZoomControl bool
-	// DataStore is the website data store of the page, one of
-	// AppController.NewDataStore; nil is the default store. A window
-	// opened by window.open has its opener's.
-	DataStore DataStore
-	// Native carries backend specific state, e.g. the WKWebViewConfiguration
-	// WebKit hands us for window.open().
-	Native uintptr
-
-	// ScrollToContainer scrolls the native container around an embedded web
-	// view instead of its page. Ordinary pages keep their own wheel input.
-	ScrollToContainer bool
 	// Surface creates the window with a Surface, which content MyGo draws
 	// itself fills, instead of a webview: Window.Surface returns it, the
 	// webview methods do nothing and the webview options are ignored.
@@ -581,76 +469,7 @@ type WindowOptions struct {
 	OwnScene bool
 }
 
-// SessionProxyConfig describes an HTTP CONNECT proxy for one desktop website data store.
-type SessionProxyConfig struct {
-	// HTTPProxy is the proxy endpoint as an http URL with a numeric IP address
-	// and explicit port (for example "http://127.0.0.1:8080" or "http://[::1]:8080").
-	// Hostnames are rejected so the proxy destination cannot be redirected by
-	// DNS resolution or rebinding and so proxy auth challenges match unambiguously.
-	HTTPProxy string
-	// Username is the optional HTTP Basic proxy username.
-	Username string
-	// Password is the optional HTTP Basic proxy password.
-	Password string
-}
-
-// DataStoreOptions describe a website data store (AppController.NewDataStore).
-type DataStoreOptions struct {
-	Proxy *SessionProxyConfig
-	// ID identifies a persistent store from one run to the next: a UUID
-	// in lowercase hex with dashes, which the core derives from the
-	// session's name. It is empty for an ephemeral store.
-	ID string
-	// Ephemeral keeps the store's data in memory, where it goes with the
-	// store.
-	Ephemeral bool
-	// DataDir and CacheDir are where a persistent store keeps its data and
-	// its caches, for the backends that choose (Linux).
-	DataDir, CacheDir string
-}
-
-// DataStore is a website data store a backend made: cookies, local and
-// session storage, IndexedDB, caches and service workers that the pages
-// using it share, apart from those of other stores.
-type DataStore interface {
-	// Close lets the store go once the backend no longer needs it: the
-	// core calls it when no page uses an ephemeral store, whose data then
-	// goes, and makes another store for the session's next page. Calls
-	// under way finish.
-	Close()
-}
-
-// SiteData are kinds of data pages store, for ClearBrowsingData.
-type SiteData uint
-
-const (
-	SiteDataCookies SiteData = 1 << iota
-	// SiteDataLocalStorage is localStorage and sessionStorage.
-	SiteDataLocalStorage
-	// SiteDataIndexedDB is IndexedDB, and WebSQL where the engine has it.
-	SiteDataIndexedDB
-	// SiteDataCaches is the HTTP caches, and Cache Storage.
-	SiteDataCaches
-	SiteDataServiceWorkers
-	// SiteDataAll is all the data the engine keeps for sites, the kinds
-	// above and the others (HSTS, media keys, …).
-	SiteDataAll SiteData = 1<<iota - 1 | 1<<31
-)
-
-// All reports whether t asks for all the data, SiteDataAll.
-func (t SiteData) All() bool { return t&SiteDataAll == SiteDataAll }
-
-// UserScript is JavaScript injected into pages.
-type UserScript struct {
-	Source string
-	// AtDocumentEnd injects after the DOM is parsed instead of before any
-	// page script runs.
-	AtDocumentEnd bool
-	// AllFrames injects into iframes too.
-	AllFrames bool
-}
-
-// Window is a native window hosting a webview.
+// Window is a native window.
 type Window interface {
 	// Handle returns the native window (NSWindow*, GtkWindow*, HWND).
 	Handle() uintptr
@@ -763,198 +582,16 @@ type Window interface {
 	PlaceFlyout(f Flyout, size Size)
 	// Close destroys the window without asking WindowHandler.ShouldClose.
 	Close()
-
-	Page
 }
 
-// Page is the web page of a Window, or of a WebView.
-type Page interface {
-	// WebViewHandle returns the native webview object.
-	WebViewHandle() uintptr
-
-	LoadURL(url string)
-	LoadHTML(html, baseURL string)
-	LoadFile(path, readAccessDir string)
-	Reload(ignoreCache bool)
-	StopLoading()
-	GoBack()
-	GoForward()
-	CanGoBack() bool
-	CanGoForward() bool
-	URL() string
-	IsLoading() bool
-	// Eval runs JavaScript in the main frame and ignores the result.
-	Eval(js string)
-	// SetUserScripts replaces the scripts of WindowOptions.UserScripts:
-	// the documents the page loads from then on run the new ones, while
-	// the current document keeps what it ran. Scripts a backend injects
-	// itself, as the title bar's, stay.
-	SetUserScripts(scripts []UserScript)
-	// SetContentRules replaces the content rule lists the page's loads
-	// go through from then on with lists, handles of
-	// AppController.CompileContentRules; none removes them.
-	SetContentRules(lists []any)
-	// CallAsyncFunction runs body as the body of an async function in the
-	// main frame, awaits it and reports the returned value, which the
-	// caller arranges to be a string. err is non-nil when the body fails to
-	// compile or the evaluation fails natively, and is ErrNavigated when
-	// the webview tells that the document it ran in went away. Page CSP
-	// does not apply.
-	CallAsyncFunction(body string, cb func(result string, err error))
-	SetZoom(factor float64)
-	Zoom() float64
-	SetUserAgent(ua string)
-	UserAgent() string
-	// ProcessID returns the ID of the operating system's process that
-	// the backend reports for the page (see Page.ProcessID in package
-	// mygo for which one), 0 when it reports none.
-	ProcessID() int
-	// GPUProcessID returns the ID of the operating system's process that
-	// does the page's graphics and media (see Page.GPUProcessID in
-	// package mygo), 0 when the backend reports none.
-	GPUProcessID() int
-	// IsAudible reports whether the page plays sound, from any of its
-	// frames, as WindowHandler.AudibleChanged reports its changes; false
-	// where the backend cannot tell.
-	IsAudible() bool
-	// SetAudioMuted mutes the page's sound, or lets it play again. A
-	// backend whose web view does not exist yet mutes it once it does;
-	// one that cannot mute does nothing.
-	SetAudioMuted(muted bool)
-	// IsAudioMuted reports what SetAudioMuted set, false where the
-	// backend cannot mute.
-	IsAudioMuted() bool
-	// CaptureState reports whether the page captures kind, and whether
-	// it is muted, as WindowHandler.CaptureStateChanged reports its
-	// changes; CaptureNone where the backend cannot tell.
-	CaptureState(kind CaptureKind) CaptureState
-	// SetCaptureState mutes the page's capture of kind (CaptureMuted),
-	// lets it go on (CaptureActive) or stops it (CaptureNone). It does
-	// nothing while the page captures no such device, and where the
-	// backend cannot.
-	SetCaptureState(kind CaptureKind, state CaptureState)
-	// TogglePictureInPicture moves a video of the page into picture in
-	// picture, or the one out back into the page (see
-	// Page.TogglePictureInPicture in package mygo for which video); a
-	// backend that cannot does nothing.
-	TogglePictureInPicture()
-	// PictureInPictureActive tells cb whether a video of the page is in
-	// picture in picture, false where the backend cannot tell. cb runs on
-	// the main thread exactly once, maybe before PictureInPictureActive
-	// returns.
-	PictureInPictureActive(cb func(active bool))
-	// SetMemoryTarget asks the web engine to keep the page's memory at
-	// target, applied once the web view is made; a backend without such
-	// a hint does nothing.
-	SetMemoryTarget(target MemoryTarget)
-	// Suspend suspends the page, which must not show: its scripts,
-	// timers and animations stop, and the engine may give its memory
-	// back. cb runs on the main thread exactly once, maybe before Suspend
-	// returns, with nil once the page is suspended, ErrUnsupported where
-	// the backend can't suspend a page.
-	Suspend(cb func(err error))
-	// Resume lets a page that Suspend suspended run again; it does
-	// nothing for one running.
-	Resume()
-	// IsSuspended reports whether the page is suspended, false where the
-	// backend can't suspend a page.
-	IsSuspended() bool
-	// SessionState returns the engine's own state of the page's
-	// back/forward list, with the scroll positions and form state it
-	// saved of its entries, nil where the backend keeps none.
-	SessionState() []byte
-	// RestoreSessionState puts back a back/forward list that
-	// SessionState returned and loads its current entry, as LoadURL
-	// loads a page, and reports whether it did: false where the backend
-	// keeps no state or can't read this one, for the core to load the
-	// page's URL instead.
-	RestoreSessionState(state []byte) bool
-	OpenDevTools()
-	CloseDevTools()
-	IsDevToolsOpened() bool
-	// CapturePage takes a PNG snapshot of the visible page.
-	CapturePage(cb func(png []byte, err error))
-	// PrintToPDF renders the page as a PDF document.
-	PrintToPDF(opts PDFOptions, cb func(pdf []byte, err error))
-	// DroppedFiles returns the paths of the files of the latest drop on
-	// the page and forgets them. The page reports the drop itself (a
-	// "drop" message); backends record the paths before the page sees it.
-	DroppedFiles() []string
-	Print()
-}
-
-// DownloadProgress reports how far the download of url saved at path
-// got, which the handler h of its page heard of, total 0 when unknown: the
-// function a backend's LinkDownloadControls is given (DownloadAction).
-type DownloadProgress func(h WindowHandler, url, path string, received, total int64)
-
-// DownloadAction is what a backend's download controls do to the download
-// of a page: the function its LinkDownloadControls returns, given the
-// function that reports progress (DownloadProgress), neither of which a
-// backend method or WindowHandler reaches, so that apps that never
-// control a download link none of them. It controls the download of url
-// saved at path, which DownloadStarted reported; pausing and resuming
-// return ErrUnsupported where the engine cannot pause (WKWebView,
-// WebKitGTK), and it returns ErrNoDownload when no such download is
-// running.
-type DownloadAction int
-
-const (
-	DownloadPause DownloadAction = iota
-	DownloadResume
-	DownloadCancel
-	// DownloadWatch has the backend report the download's progress
-	// (DownloadProgress) from then on, once: backends
-	// report none of a download nobody watches.
-	DownloadWatch
-)
-
-// CaptureKind is a kind of device a page captures (Page.CaptureState).
-type CaptureKind int
-
-const (
-	CaptureCamera CaptureKind = iota
-	CaptureMicrophone
-	// CaptureDisplay is the capture of a screen or a window,
-	// getDisplayMedia().
-	CaptureDisplay
-)
-
-// CaptureState is whether a page captures a kind of device. The values
-// are WebKit's WKMediaCaptureState and WebKitMediaCaptureState.
-type CaptureState int
-
-const (
-	CaptureNone CaptureState = iota
-	CaptureActive
-	CaptureMuted
-)
-
-// MemoryTarget is how much memory a page's web engine aims to use
-// (Page.SetMemoryTarget). The values are WebView2's
-// COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL.
-type MemoryTarget int
-
-const (
-	MemoryNormal MemoryTarget = iota
-	MemoryLow
-)
-
-// WebView is a web view in a window showing a Surface, which its content
-// places (Surface.NewWebView, Surface.PlaceWebViews): under the surface,
-// which shows it where its frames are transparent, as holes
-// (scene.OpHole) make them. Its page reports to the WindowHandler it was
-// made with, which hears nothing of the window.
+// WebView is the placement handle for an embedded native view.
 type WebView interface {
-	Page
 	// Focus gives the web view the keyboard.
 	Focus()
 	// TabInto gives the web view the keyboard as Tab does: at its page's
 	// first element taking the focus, or its last when back, as Shift+Tab
 	// does. Tab past the other end comes back as WebViewTabOut.
 	TabInto(back bool)
-	// SetBackgroundColor paints the web view before its page does.
-	SetBackgroundColor(c Color)
 	// Close destroys the web view; its handler hears no more of it.
 	// Backends close the web views of a window that closes before telling
 	// its WindowHandler.Closed, and Close does nothing then.
@@ -1080,71 +717,6 @@ type WindowHandler interface {
 	// TitleBarChanged is called when Window.TitleBar changes, e.g. when the
 	// window enters full screen or the desktop's button layout changes.
 	TitleBarChanged()
-
-	// Message delivers a message posted by the renderer bridge.
-	Message(msg string)
-	// WillNavigate is called before a navigation; returning false cancels it.
-	WillNavigate(nav Navigation) bool
-	NavigationStarted(url string)
-	NavigationCommitted(url string)
-	LoadFinished()
-	LoadFailed(url string, code int, description string)
-	TitleChanged(title string)
-	// NewWindow is called for window.open() and target=_blank links. It
-	// returns the window that should host the new page or nil to deny it.
-	NewWindow(req NewWindowRequest) Window
-	// ClosedByPage is called when the page calls window.close().
-	ClosedByPage()
-	RenderProcessGone(reason string)
-	// AudibleChanged is called when Page.IsAudible changes.
-	AudibleChanged(audible bool)
-	// ZoomChanged is called when the page's zoom changed from Window.Zoom
-	// without the core's SetZoom, as when the user zooms it
-	// (mygo.PageOptions.ZoomControl).
-	ZoomChanged()
-	// CaptureStateChanged is called when Page.CaptureState of kind may
-	// have changed, with its state.
-	CaptureStateChanged(kind CaptureKind, state CaptureState)
-	SchemeRequest(req *SchemeRequest)
-	// DownloadStarted returns where to save a download, "" to cancel it;
-	// DownloadFinished reports how it ended.
-	DownloadStarted(url, suggestedName string) string
-	DownloadFinished(url, path string, err error)
-	// SchemeDownload downloads a URL of a custom scheme, which the engine
-	// cannot turn into a download, by serving it again.
-	SchemeDownload(url string)
-	// PermissionRequested asks whether the page at origin may use kinds:
-	// "camera", "microphone", "geolocation" or "notifications".
-	PermissionRequested(kinds []string, origin string) bool
-	// AuthRequested answers an HTTP authentication challenge of the page,
-	// or of what it loads.
-	AuthRequested(req AuthRequest) AuthResponse
-	// ClientCertificateRequested asks which client certificate to give a
-	// server that asks for one, of the page or of what it loads.
-	ClientCertificateRequested(req ClientCertificateRequest) ClientCertificateResponse
-	// HandlesClientCertificates tells whether the app answers client
-	// certificate challenges at all: a backend that lists certificates
-	// (macOS, whose keychain asks the user for them) lists them only
-	// while it does, and leaves the challenge to the web view otherwise.
-	HandlesClientCertificates() bool
-	// CertificateError asks whether to load what a server sent with a
-	// certificate that does not verify: false fails it, as without the
-	// call. A backend that verifies certificates itself to tell (macOS)
-	// does so only while HandlesCertificateErrors reports true, and
-	// leaves them to the web view otherwise.
-	CertificateError(e CertificateError) bool
-	HandlesCertificateErrors() bool
-	// ContextMenu asks what the page's context menu shows, as it is
-	// about to open, and HandlesContextMenu whether to ask at all: a
-	// backend describes its menu only while it does.
-	ContextMenu(m *ContextMenu) ContextMenuResponse
-	HandlesContextMenu() bool
-	// FileChooser asks how to answer a page's <input type="file"> request,
-	// and HandlesFileChooser whether to ask at all: a backend intercepts
-	// file choosers only while it does.
-	FileChooser(req FileChooserRequest) FileChooserResponse
-	HandlesFileChooser() bool
-
 	// SurfaceEvent delivers input on the window's Surface, and changes of
 	// it. For FileDragOver and FileDrop it reports whether the content
 	// takes the files where they are, for KeyPressed whether it took
@@ -1157,106 +729,6 @@ type WindowHandler interface {
 	// for SurfaceCommandEnabled whether the command would act; it returns
 	// false for other events.
 	SurfaceEvent(ev SurfaceEvent) bool
-}
-
-// Navigation describes a pending navigation.
-type Navigation struct {
-	URL           string
-	IsMainFrame   bool
-	UserInitiated bool
-	// Unasked is true for the navigations the app is not asked about
-	// (OnWillNavigate): reloads, history navigations and the loads the app
-	// starts.
-	Unasked bool
-	// Reload is true for a reload of the main frame's document, whoever
-	// started it: Reload, the page's location.reload(), the web view's own
-	// menus.
-	Reload bool
-}
-
-// NewWindowRequest describes a window.open() or target=_blank request.
-type NewWindowRequest struct {
-	URL         string
-	FrameName   string
-	Disposition string
-	// Width/Height/X/Y come from window.open() features; zero when absent.
-	X, Y, Width, Height int
-	// UserInitiated is true when a user's gesture, as a click or a key
-	// press, opened the window: a click on the link, or its handler
-	// calling window.open().
-	UserInitiated bool
-	// Native must be copied into WindowOptions.Native of the window that is
-	// returned.
-	Native uintptr
-}
-
-// SchemeRequest is a request for a custom protocol.
-type SchemeRequest struct {
-	// Context is cancelled when the webview no longer needs the response.
-	Context context.Context
-	Method  string
-	URL     string
-	// Header is an http.Header, of an unnamed type so that platform does
-	// not import net/http, which builds for browsers leave out: values of
-	// either type assign to the other.
-	Header map[string][]string
-	// Body is nil for requests without a body. Backends, which hold the
-	// whole body, pass it as BytesBody, whose length becomes the
-	// request's ContentLength.
-	Body io.ReadCloser
-	// Responder methods must be called on the main thread, Respond first.
-	Responder SchemeResponder
-}
-
-// BytesBody is a SchemeRequest's body held in memory. Its Len tells the
-// request's ContentLength, which io.NopCloser would hide: handlers that
-// trust it, as httputil.ReverseProxy, would drop the body. It has only
-// Read, Len and Close, which every app keeps (a bytes.Reader's other
-// methods would grow apps by 8 KB).
-func BytesBody(b []byte) io.ReadCloser { return &bytesBody{b} }
-
-type bytesBody struct{ b []byte }
-
-func (r *bytesBody) Read(p []byte) (int, error) {
-	if len(r.b) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, r.b)
-	r.b = r.b[n:]
-	return n, nil
-}
-
-func (r *bytesBody) Len() int { return len(r.b) }
-
-// BodyBytes returns the request's body held in memory, if it is one
-// (BytesBody), without copying or consuming it.
-func (r *SchemeRequest) BodyBytes() ([]byte, bool) {
-	bb, ok := r.Body.(*bytesBody)
-	if !ok {
-		return nil, false
-	}
-	return bb.b, true
-}
-
-func (*bytesBody) Close() error { return nil }
-
-// SchemeResponder delivers a custom protocol response to the webview.
-type SchemeResponder interface {
-	Respond(status int, header map[string][]string) // an http.Header
-	Write(p []byte)
-	Finish()
-	Fail(err error)
-}
-
-// SchemeBodyWriter is implemented by SchemeResponders that take the body
-// from the goroutine serving the request instead of through Write,
-// blocking while the webview has not read enough of it: a large response
-// then takes little memory however slowly the webview reads it.
-type SchemeBodyWriter interface {
-	// WriteBody writes p once Respond has run. It is called off the main
-	// thread, never at the same time as the other methods, and fails
-	// once the webview no longer reads the response.
-	WriteBody(p []byte) error
 }
 
 // MenuItemType is the kind of a menu item.
@@ -1613,14 +1085,6 @@ type FontRendering struct {
 	Subpixels string
 }
 
-// PDFOptions configures Window.PrintToPDF; lengths are in inches.
-type PDFOptions struct {
-	Landscape                                        bool
-	PageWidth, PageHeight                            float64
-	MarginTop, MarginRight, MarginBottom, MarginLeft float64
-	Background                                       bool
-}
-
 // Power reports power and session events and keeps the computer awake.
 type Power interface {
 	// Watch starts reporting AppHandler.PowerEvent.
@@ -1635,47 +1099,6 @@ type Power interface {
 	KeepRunning(reason string) (release func())
 	OnBattery() bool
 	IdleTime() time.Duration
-}
-
-// MediaCommand is a command of the system's media controls, or a set of
-// them (NowPlayingInfo.Commands).
-type MediaCommand uint32
-
-const (
-	MediaPlay MediaCommand = 1 << iota
-	MediaPause
-	MediaTogglePlayPause
-	MediaStop
-	MediaNext
-	MediaPrevious
-	MediaSeek
-	// MediaRaise asks for the app's window in front, as MPRIS's Raise
-	// does. The core answers it whatever the info's Commands, which never
-	// hold it.
-	MediaRaise
-)
-
-// NowPlayingInfo is what the app plays, fully defaulted by the core.
-type NowPlayingInfo struct {
-	Title, Artist, Album string
-	// Artists are the track's artists, one each, for the systems that
-	// take a list (MPRIS); Artist is them joined with ", ".
-	Artists  []string
-	Artwork  []byte // PNG or JPEG, or nil
-	Duration time.Duration
-	// Position is where playback was when the core set the info; the
-	// system advances it at Rate while State is "playing".
-	Position time.Duration
-	Rate     float64 // the speed while playing, 1 by default
-	State    string  // "playing", "paused" or "stopped"
-	Commands MediaCommand
-}
-
-// NowPlaying shows what the app plays where the system shows media, and
-// reports AppHandler.MediaCommand for the commands the info enables.
-type NowPlaying interface {
-	// Set shows info; nil removes it and stops reporting commands.
-	Set(info *NowPlayingInfo)
 }
 
 // NetworkStatus is the state of the computer's network connection.

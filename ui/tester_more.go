@@ -69,16 +69,6 @@ func (t *Tester) UsePointer(pointer PointerType, pressure float32) {
 // again.
 func (t *Tester) FailClipboard(err error) { t.h.clip.err = err }
 
-// WebViewAt returns the web view (WebView) that takes the pointer at p,
-// as the window shows it: where the last frame showed it and painted
-// nothing over it that takes the pointer; nil for none.
-func (t *Tester) WebViewAt(p Point) NativeWebView {
-	if w := t.webViewAt(p); w != nil {
-		return w.v
-	}
-	return nil
-}
-
 // webViewAt returns the element showing the web view that takes the
 // pointer at p, in the window's DIPs, nil for none.
 func (t *Tester) webViewAt(p Point) *webElem {

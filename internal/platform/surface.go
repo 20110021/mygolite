@@ -56,11 +56,6 @@ type Surface interface {
 	CancelDataDrag()
 	// SetDropFormats registers the formats the content can receive.
 	SetDropFormats([]transfer.Format)
-	// NewWebView creates a web view under the surface, hidden until
-	// PlaceWebViews shows it. Of opts, the options of a webview apply
-	// (UserScripts, Schemes, DevTools, UserAgent, Zoom, BackgroundColor,
-	// Transparent); h hears of its page.
-	NewWebView(opts *WindowOptions, h WindowHandler) (WebView, error)
 	// PlaceWebViews shows the web views of the surface where the content's
 	// last frame shows them, in the order it painted them, and hides the
 	// others, which keep their pages. A press on one, which takes it,

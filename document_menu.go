@@ -186,30 +186,3 @@ func updateRecentMenus() {
 		refreshMenus()
 	}
 }
-
-// The events of a document's pages: its state, and its content read
-// again. Their names are MyGo's own.
-const (
-	documentStateEvent  = "mygo:document-state"
-	documentReloadEvent = "mygo:document-reload"
-)
-
-// emitDocumentState tells w's page the state of its document. Paths are
-// none of untrusted pages' business. Main thread only.
-func emitDocumentState(w *Window, s DocumentState) {
-	if w.trusted {
-		if msg, err := encodeEvent(documentStateEvent, s); err == nil {
-			w.enqueue(msg, true)
-		}
-	}
-}
-
-// emitDocumentReload tells w's page that its document's content was read
-// again. Main thread only.
-func emitDocumentReload(w *Window) {
-	if w.trusted {
-		if msg, err := encodeEvent(documentReloadEvent, struct{}{}); err == nil {
-			w.enqueue(msg, true)
-		}
-	}
-}

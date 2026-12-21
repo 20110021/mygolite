@@ -97,9 +97,9 @@ func mustDlopen(path string) uintptr {
 }
 
 var (
-	libObjC, libCF, libCG, libAppKit, libWebKit, libFoundation, libCarbon uintptr
-	libCoreServices                                                       uintptr
-	loadOnce                                                              sync.Once
+	libObjC, libCF, libCG, libAppKit, libFoundation, libCarbon uintptr
+	libCoreServices                                            uintptr
+	loadOnce                                                   sync.Once
 )
 
 // load opens the frameworks and prepares the typed message functions.
@@ -214,9 +214,6 @@ func class(name string) id {
 	if ok {
 		return c
 	}
-	if webKitClass(name) {
-		openWebKit()
-	}
 	c = id(objc.GetClass(name))
 	if c == 0 {
 		panic("mygo: Objective-C class " + name + " not found")
@@ -229,12 +226,6 @@ func class(name string) id {
 
 // hasClass reports whether a class exists (for APIs of newer macOS versions).
 func hasClass(name string) bool {
-	if webKitClass(name) {
-		if !webViewBuilt {
-			return false
-		}
-		openWebKit()
-	}
 	return objc.GetClass(name) != 0
 }
 
@@ -509,15 +500,9 @@ func callBlock(block uintptr, args ...uintptr) {
 // objc.Block as its first parameter.
 func newBlock(fn any) objc.Block { return objc.NewBlock(fn) }
 
-// nsError describes an NSError, preferring the JavaScript exception message
-// WebKit attaches.
 func nsError(err id) error {
 	if err == 0 {
 		return nil
-	}
-	info := send(err, "userInfo")
-	if msg := send(info, "objectForKey:", uintptr(nsString("WKJavaScriptExceptionMessage"))); msg != 0 {
-		return fmt.Errorf("%s", goString(msg))
 	}
 	return fmt.Errorf("%s", goString(send(err, "localizedDescription")))
 }

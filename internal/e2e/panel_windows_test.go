@@ -14,7 +14,6 @@ import (
 // (TestPanelStyles), with a material behind its page.
 func TestPanelAltF4(t *testing.T) {
 	panel := newWindow(t, mygo.WindowOptions{Panel: true, Frameless: true, Transparent: true, Vibrancy: mygo.VibrancyPopover, Width: 400, Height: 200})
-	panel.Page().LoadHTML(`<body style="background:transparent">panel</body>`, "")
 	eventually(t, "the panel focused", panel.IsFocused)
 	var closes atomic.Int32
 	panel.OnClose(func(e *mygo.CloseEvent) { closes.Add(1); e.PreventDefault() })
@@ -30,7 +29,6 @@ func TestPanelAltF4(t *testing.T) {
 // keeps them, rather than in DIPs through the page or its bounds.
 func TestPanelMaximizedInWorkArea(t *testing.T) {
 	panel := newWindow(t, mygo.WindowOptions{Panel: true, Frameless: true, Transparent: true, Vibrancy: mygo.VibrancyAcrylic, X: 100, Y: 100, Width: 400, Height: 200})
-	panel.Page().LoadHTML(`<body style="background:transparent">panel</body>`, "")
 	eventually(t, "the panel shown", panel.IsVisible)
 	type rects struct {
 		window, shown, client, monitor, work [4]int32

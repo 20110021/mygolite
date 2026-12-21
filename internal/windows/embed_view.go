@@ -21,7 +21,7 @@ func (s *surface) EmbedView(view uintptr) (platform.WebView, error) {
 	if err := s.ensureWebLayer(); err != nil {
 		return nil, err
 	}
-	v := &window{b: s.w.b, h: s.w.h, opts: &platform.WindowOptions{}, host: s.w, zoom: 1, foreign: true, content: view}
+	v := &window{b: s.w.b, h: s.w.h, opts: &platform.WindowOptions{}, host: s.w, content: view}
 	addRef(view)
 	v.clipVis, v.webVis = s.layer.visual(), s.layer.visual()
 	comCall(v.clipVis, dcompVisualAddVisual, v.webVis, 1, 0)

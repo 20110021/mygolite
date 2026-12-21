@@ -1085,10 +1085,7 @@ func (t *Tester) SetZoom(z float32) {
 	t.Frame()
 }
 
-// Image renders the last frame on the CPU, as the GPU's renderers draw it,
-// over the pages of the TestWebViews it shows (TestWebView.Page) as the
-// window shows pages under its content. The page of any other web view is
-// not in it: its element's hole shows what is behind the window.
+// Image renders the last frame on the CPU, as the GPU's renderers draw it.
 func (t *Tester) Image() *image.RGBA {
 	s := t.h.last
 	if s == nil {
@@ -1098,7 +1095,6 @@ func (t *Tester) Image() *image.RGBA {
 	img.Resize(s.Width, s.Height)
 	raster.Render(&img, s)
 	out := &image.RGBA{Pix: img.RGBA(), Stride: 4 * img.W, Rect: image.Rect(0, 0, img.W, img.H)}
-	t.drawPages(out, s)
 	return out
 }
 

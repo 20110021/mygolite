@@ -63,13 +63,3 @@ func keyShortcuts(keys ...any) func(n *platform.AccessNode) {
 	all := strings.Join(s, " ")
 	return func(n *platform.AccessNode) { n.KeyShortcuts = all }
 }
-
-// webViewSlot shows the web view v holds, styled st, once it holds one:
-// a window makes its web views after it opens.
-func webViewSlot(v *ui.Signal[*mygo.WebView], st style.Attr) {
-	ui.Dynamic(func() {
-		if wv := v.Get(); wv != nil {
-			ui.WebView(wv).Style(st)
-		}
-	})
-}

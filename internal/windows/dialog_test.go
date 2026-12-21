@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -181,4 +182,10 @@ func TestLibraryFolder(t *testing.T) {
 	if got, want := libraryFolder(saved), itemPath(folder); want == "" || !strings.EqualFold(got, want) {
 		t.Errorf("the library saves to %q, want %q", got, want)
 	}
+}
+
+func comInit(t *testing.T) {
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	procCoInitializeEx.Call(0, coinitApartmentThreaded)
 }

@@ -162,12 +162,7 @@ type FlyoutOptions struct {
 	// Windows 11 rounds flyouts as it rounds its menus; Linux does not.
 	CornerRadius int
 
-	// URL is loaded right after the flyout is created, as
-	// WindowOptions.URL.
-	URL string
-	// Page configures the flyout's web page.
-	Page PageOptions
-	// Content makes the flyout show native UI instead of a web page, as
+	// Content makes the flyout show native UI, as
 	// WindowOptions.Content.
 	Content Content
 }
@@ -202,7 +197,6 @@ func NewFlyout(opts FlyoutOptions) *Window {
 		}
 	}
 	return createWindow("NewFlyout", WindowOptions{
-		URL:               opts.URL,
 		Width:             or(opts.Width, 200),
 		Height:            or(opts.Height, 200),
 		UseContentSize:    true,
@@ -215,7 +209,6 @@ func NewFlyout(opts FlyoutOptions) *Window {
 		DisableShadow:     !opts.Shadow,
 		SkipTaskbar:       true,
 		Parent:            opts.Parent,
-		Page:              opts.Page,
 		Content:           opts.Content,
 		Hidden:            opts.Hidden,
 		Vibrancy:          opts.Vibrancy,

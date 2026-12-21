@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/internal/fake"
 	"github.com/egoist/mygo/internal/platform"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -80,36 +79,6 @@ func TestFlyoutValidation(t *testing.T) {
 	expectPanic("no parent", func() { NewFlyout(FlyoutOptions{}) })
 	expectPanic("unknown placement", func() { NewFlyout(FlyoutOptions{Parent: parent, Placement: "below"}) })
 	expectPanic("invalid background", func() { NewFlyout(FlyoutOptions{Parent: parent, BackgroundColor: "nope"}) })
-}
-
-func TestFlyoutEscape(t *testing.T) {
-	parent, pw := testWindow(t, WindowOptions{})
-	fl, fw := testFlyout(t, FlyoutOptions{Parent: parent, Focusable: true})
-	keep := true
-	closes := 0
-	fl.OnClose(func(e *CloseEvent) {
-		closes++
-		if keep {
-			e.PreventDefault()
-		}
-	})
-	escape := func(w *fake.Window) {
-		page(w, `{"t":"escape"}`)
-		onMain(func() {}) // the close posted after the message
-	}
-	escape(fw)
-	if closes != 1 || fl.IsDestroyed() {
-		t.Fatalf("OnClose heard %d closes, destroyed %v", closes, fl.IsDestroyed())
-	}
-	keep = false
-	escape(fw)
-	if !fl.IsDestroyed() {
-		t.Error("Escape did not close the flyout")
-	}
-	escape(pw)
-	if parent.IsDestroyed() {
-		t.Error("Escape closed a window that is not a flyout")
-	}
 }
 
 func TestTrayFlyout(t *testing.T) {
@@ -290,39 +259,5 @@ func TestFlyoutOptions(t *testing.T) {
 	// top of the work area (25): their tops instead.
 	if got := fl.Bounds(); got != (Rectangle{X: 100 + 10 + 80 + 4, Y: 100 + 20, Width: 150, Height: 200}) {
 		t.Errorf("flyout at %+v", got)
-	}
-}
-
-// TestFlyoutWebViewEscape checks that an Escape the page of a web view in
-// a flyout of native UI leaves closes the flyout, as one in the native UI.
-func TestFlyoutWebViewEscape(t *testing.T) {
-	parent, _ := testWindow(t, WindowOptions{})
-	view := ui.NewSignalFunc[*WebView](nil, nil)
-	fl, fw := testFlyout(t, FlyoutOptions{Parent: parent, Width: 150, Height: 100, Focusable: true, Content: ui.View(func() {
-		ui.Dynamic(func() {
-			if v := view.Get(); v != nil {
-				ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
-			}
-		})
-	})})
-	s := fw.FakeSurface()
-	v, err := fl.NewWebView(WebViewOptions{Page: PageOptions{Untrusted: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fv := s.WebViews()[0]
-	fl.Update(func() { view.Set(v) })
-	frame(s)
-	v.Focus()
-	onMain(func() { fv.UnhandledKey(0, platform.KeyJ) })
-	frame(s)
-	if fl.IsDestroyed() {
-		t.Fatal("J the page left closed the flyout")
-	}
-	onMain(func() { fv.UnhandledKey(0, platform.KeyEscape) })
-	frame(s)
-	onMain(func() {}) // the close posted after the key
-	if !fl.IsDestroyed() {
-		t.Error("Escape the page left did not close the flyout")
 	}
 }

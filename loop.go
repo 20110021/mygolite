@@ -138,3 +138,44 @@ func deliver[T any](ch chan<- T, v T) {
 	ch <- v
 	backend().Wake()
 }
+
+// nativeResult carries an asynchronous file manager reply.
+type nativeResult struct{ err error }
+
+// Outstanding main-thread calls are failed on quit.
+var nativeCalls = struct {
+	stopped bool
+	next    uint64
+	pending map[uint64]func(nativeResult)
+}{pending: make(map[uint64]func(nativeResult))}
+
+func nativeCall(start func(func(nativeResult))) nativeResult {
+	ch := make(chan nativeResult, 1)
+	if !postMain(func() {
+		if nativeCalls.stopped {
+			deliver(ch, nativeResult{err: errLoopStopped})
+			return
+		}
+		nativeCalls.next++
+		id := nativeCalls.next
+		done := func(r nativeResult) {
+			if _, ok := nativeCalls.pending[id]; !ok {
+				return
+			}
+			delete(nativeCalls.pending, id)
+			deliver(ch, r)
+		}
+		nativeCalls.pending[id] = done
+		start(done)
+	}) {
+		return nativeResult{err: errLoopStopped}
+	}
+	return await(ch)
+}
+
+func stopNativeCalls() {
+	nativeCalls.stopped = true
+	for _, done := range nativeCalls.pending {
+		done(nativeResult{err: errLoopStopped})
+	}
+}

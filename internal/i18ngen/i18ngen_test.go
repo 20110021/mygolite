@@ -96,22 +96,22 @@ func TestApp(t *testing.T) {
 	for _, k := range c.Keys {
 		var ps []string
 		for _, p := range k.Params {
-			ps = append(ps, p.Name+":"+p.Type+":"+p.Go+":"+p.TS)
+			ps = append(ps, p.Name+":"+p.Type+":"+p.Go)
 		}
 		params = append(params, k.GoName+"("+strings.Join(ps, ", ")+")")
 	}
 	wantParams := []string{
 		"Title()",
-		"FilesSelected(count:int:count:count)",
-		"Greeting(name:String:name:name)",
-		"Replied(gender:String:gender:gender, when:DateTime:when:when)",
-		"Progress(done:double:done:done)",
-		"Place(n:int:n:n)",
-		"Guests(host:String:host:host, n:num:n:n)",
-		"Positional(0:String:arg0:arg0, 1:String:arg1:arg1)",
-		"Keyword(type:String:type_:type, default:String:default_:default_, string:String:string_:string, any:String:any_:any, __proto__:String:__proto__:__proto__)",
-		"Untyped(value:String:value:value)",
-		"Object(item:Object:item:item)",
+		"FilesSelected(count:int:count)",
+		"Greeting(name:String:name)",
+		"Replied(gender:String:gender, when:DateTime:when)",
+		"Progress(done:double:done)",
+		"Place(n:int:n)",
+		"Guests(host:String:host, n:num:n)",
+		"Positional(0:String:arg0, 1:String:arg1)",
+		"Keyword(type:String:type_, default:String:default_, string:String:string_, any:String:any_, __proto__:String:__proto__)",
+		"Untyped(value:String:value)",
+		"Object(item:Object:item)",
 		"SaveAs()",
 	}
 	if !slices.Equal(params, wantParams) {
@@ -121,20 +121,12 @@ func TestApp(t *testing.T) {
 	if !slices.Equal(c.Translations, []string{"zh-Hant"}) {
 		t.Errorf("Translations = %v, want [zh-Hant]", c.Translations)
 	}
-	if got := Fallbacks(c, "en-GB"); !slices.Equal(got, []string{"en-GB", "en"}) {
-		t.Errorf("Fallbacks(en-GB) = %v", got)
-	}
 
 	src, err := Go(c, "locales")
 	if err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "testdata/app/"+GoFile, src)
-	ts, err := TS(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	golden(t, "testdata/app/locales.ts", ts)
 }
 
 func TestGoZip(t *testing.T) {

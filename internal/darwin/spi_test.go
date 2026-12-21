@@ -16,7 +16,7 @@ import (
 	"testing"
 )
 
-// privateName is what a private selector of AppKit or WebKit looks like.
+// privateName is what a private selector of AppKit looks like.
 var privateName = regexp.MustCompile(`^_[a-z][A-Za-z0-9]*(:[A-Za-z0-9]*)*:?$`)
 
 // TestSPIOnlyInSPIFiles keeps every private selector in spi.go, so that a
@@ -65,7 +65,7 @@ func spiNames(t *testing.T) []string {
 	for _, m := range regexp.MustCompile(`=\s*"([^"]+)"`).FindAllSubmatch(src, -1) {
 		names = append(names, string(m[1]))
 	}
-	if len(names) < 35 {
+	if len(names) < 20 {
 		t.Fatalf("found %d private selectors in spi.go", len(names))
 	}
 	return names

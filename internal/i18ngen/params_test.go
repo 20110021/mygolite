@@ -10,7 +10,7 @@ import (
 )
 
 // Generated accessors must keep distinct placeholders distinct even when
-// their names need escaping in Go or TypeScript.
+// their names need escaping in Go.
 func TestParameterNamesCompile(t *testing.T) {
 	const catalog = `{"example":"{0} {arg0} {type} {type_} {default} {default_} {_} {__}"}`
 	c, ds, err := Load(fstest.MapFS{"en.json": {Data: []byte(catalog)}}, Options{})
@@ -46,25 +46,6 @@ func TestMessage(t *testing.T) {
 		cmd.Env = append(os.Environ(), "GOWORK=off")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("generated Go: %v\n%s", err, out)
-		}
-	})
-	t.Run("TypeScript", func(t *testing.T) {
-		tsc := filepath.Join(root, "node_modules", ".bin", "tsc")
-		if _, err := os.Stat(tsc); err != nil {
-			t.Skip("tsc not installed; run bun install")
-		}
-		src, err := TS(c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		write("catalog.ts", src)
-		write("runtime.d.ts", []byte(`declare module "mygo-runtime/i18n" {
-export function createCatalog<T>(data: unknown): { messages(): T; messagesIn(locale: string): T; languages: string[] };
-}`))
-		cmd := exec.Command(tsc, "--noEmit", "--strict", "catalog.ts", "runtime.d.ts")
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("generated TypeScript: %v\n%s", err, out)
 		}
 	})
 }

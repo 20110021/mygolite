@@ -559,7 +559,6 @@ func (b *docBase) notify() {
 				w.SetDocumentEdited(s.Edited)
 				w.SetRepresentedFile(s.Path)
 				w.SetTitle(documentTitle(s.Name))
-				emitDocumentState(w, s)
 			}
 			fire1(&b.onState, s)
 			refreshDocumentMenus()

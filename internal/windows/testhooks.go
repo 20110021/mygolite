@@ -156,8 +156,6 @@ func TestMouseActivate(hwnd uintptr, x, y float64) (res uintptr, class string) {
 	}
 	var buf [64]uint16
 	n, _, _ := procGetClassNameW.Call(cur, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	prevPageUp := w.atePageUp
-	defer func() { w.atePageUp = prevPageUp }()
 	if w.surface != nil {
 		prev := w.surface.ateUp
 		defer func() { w.surface.ateUp = prev }()
@@ -192,19 +190,11 @@ func TestActivateAccelerator(hwnd uintptr, acc string) bool {
 	if !ok {
 		return false
 	}
-	cmd, ok := w.pageAccelerator(accelKey{vk: vk, mods: a.Modifiers})
+	cmd, ok := w.accels[accelKey{vk: vk, mods: a.Modifiers}]
 	if ok {
 		theBackend.menuCommand(cmd, w)
 	}
 	return ok
-}
-
-// TestSetDroppedFiles makes paths the files of the next drop on a window's
-// page, as if they had been dragged there.
-func TestSetDroppedFiles(hwnd uintptr, paths []string) {
-	if w := theBackend.windows[hwnd]; w != nil {
-		w.dropped = paths
-	}
 }
 
 // TestPressKeys presses virtual keys together and releases them, like a
@@ -338,35 +328,6 @@ func TestLoseComposition(removed bool) bool {
 		theBackend.loseComposition(errors.New("taken away by a test"))
 	}
 	return true
-}
-
-// testFailWebViews is how many creations of webviews still fail
-// (TestFailWebViews).
-var testFailWebViews int
-
-// TestFailWebViews makes the next n creations of webviews fail, as WebView2
-// reports a failure, when it would have created them; 0 lets them be.
-func TestFailWebViews(n int) { testFailWebViews = n }
-
-// TestPageController reports whether the controller of a window's page is
-// visible, and the page's MemoryUsageTargetLevel (ICoreWebView2_19), -1 on
-// runtimes older than it; ok is false until the web view is made.
-func TestPageController(hwnd uintptr) (visible bool, memoryTarget int, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.controller == 0 || w.webview == 0 {
-		return false, 0, false
-	}
-	var v int32
-	comCall(w.controller, ctlGetIsVisible, uintptr(unsafe.Pointer(&v)))
-	memoryTarget = -1
-	if wv19 := queryInterface(w.webview, &iidICoreWebView2_19); wv19 != 0 {
-		var level int32
-		if !failed(comCall(wv19, wv19GetMemoryUsageTargetLevel, uintptr(unsafe.Pointer(&level)))) {
-			memoryTarget = int(level)
-		}
-		release(wv19)
-	}
-	return v != 0, memoryTarget, true
 }
 
 // TestTopNonClient returns how many pixels at the top of a window are not
@@ -534,21 +495,6 @@ func TestInputWheel(hwnd uintptr, x, y float64) bool {
 	user32.NewProc("mouse_event").Call(mouseWheel, 0, 0, uintptr(uint32(delta)), 0)
 	pumpInputMessages(0)
 	return true
-}
-
-// TestWebViewChildEnabled reports whether WebView2's Chrome_WidgetWin_0 child
-// window under hwnd is enabled.
-func TestWebViewChildEnabled(hwnd uintptr) (enabled, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w == nil {
-		return false, false
-	}
-	child := w.webViewChild()
-	if child == 0 {
-		return false, false
-	}
-	r, _, _ := user32.NewProc("IsWindowEnabled").Call(child)
-	return r != 0, true
 }
 
 // windowAt describes the top-level window at a point of the screen, in
@@ -912,104 +858,6 @@ func TestSurfaceTyping(hwnd uintptr, vk byte, char rune, mods ...byte) bool {
 	return true
 }
 
-// TestGeneralAutofill reports whether WebView2 saves and suggests what is
-// typed into a window's page. ok is false without a web view or a runtime
-// with ICoreWebView2Settings4.
-func TestGeneralAutofill(hwnd uintptr) (on, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.settings == 0 {
-		return false, false
-	}
-	s4 := queryInterface(w.settings, &iidICoreWebView2Settings4)
-	if s4 == 0 {
-		return false, false
-	}
-	defer release(s4)
-	var v int32
-	comCall(s4, set4GetIsGeneralAutofillEnabled, uintptr(unsafe.Pointer(&v)))
-	return v != 0, true
-}
-
-// TestBrowserAcceleratorKeys reports whether WebView2's own keys (F5 and
-// Ctrl+R reloading, Ctrl+P printing, ...) work in a window's page; ok is
-// false without a web view or a runtime with ICoreWebView2Settings3.
-func TestBrowserAcceleratorKeys(hwnd uintptr) (on, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.settings == 0 {
-		return false, false
-	}
-	s3 := queryInterface(w.settings, &iidICoreWebView2Settings3)
-	if s3 == 0 {
-		return false, false
-	}
-	defer release(s3)
-	var v int32
-	comCall(s3, set3GetAreBrowserAcceleratorKeysEnabled, uintptr(unsafe.Pointer(&v)))
-	return v != 0, true
-}
-
-// TestPageGestures reports whether a swipe navigates and a pinch zooms
-// the page of a window, or with webView 0 or more, of its web view of that
-// index, as its WebView2 settings say. ok is false without that page's web
-// view or a runtime with ICoreWebView2Settings6.
-func TestPageGestures(hwnd uintptr, webView int) (swipe, pinch, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w != nil && webView >= 0 {
-		if webView >= len(w.webViews) {
-			return false, false, false
-		}
-		w = w.webViews[webView]
-	}
-	if w == nil || w.settings == 0 {
-		return false, false, false
-	}
-	s6 := queryInterface(w.settings, &iidICoreWebView2Settings6)
-	if s6 == 0 {
-		return false, false, false
-	}
-	defer release(s6)
-	var sw, pz int32
-	comCall(s6, set6GetIsSwipeNavigationEnabled, uintptr(unsafe.Pointer(&sw)))
-	comCall(s6, set5GetIsPinchZoomEnabled, uintptr(unsafe.Pointer(&pz)))
-	return sw != 0, pz != 0, true
-}
-
-// TestZoomControl reports whether the user may zoom the page of a window,
-// or with webView 0 or more, of its web view of that index, with
-// Ctrl+wheel, as its WebView2 settings say. ok is false without that
-// page's web view.
-func TestZoomControl(hwnd uintptr, webView int) (on, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w != nil && webView >= 0 {
-		if webView >= len(w.webViews) {
-			return false, false
-		}
-		w = w.webViews[webView]
-	}
-	if w == nil || w.settings == 0 {
-		return false, false
-	}
-	var v int32
-	comCall(w.settings, setGetIsZoomControlEnabled, uintptr(unsafe.Pointer(&v)))
-	return v != 0, true
-}
-
-// TestUserZoom zooms the page of a window as the user's Ctrl+wheel does:
-// it puts the controller's zoom behind SetZoom's back, reads it back, and
-// then runs what the controller's ZoomFactorChanged runs, which WebView2
-// raises for the user's zoom but not for put_ZoomFactor. hr is
-// put_ZoomFactor's result. ok is false without a web view.
-func TestUserZoom(hwnd uintptr, f float64) (got float64, hr uintptr, ok bool) {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.controller == 0 {
-		return 0, 0, false
-	}
-	hr = comCallFloat(w.controller, ctlPutZoomFactor, f)
-	comCall(w.controller, ctlGetZoomFactor, uintptr(unsafe.Pointer(&got)))
-	w.zoomFactorChanged()
-	return got, hr, true
-}
-
 // TestWheelSurface turns a mouse's wheel a notch down at (x, y), in DIPs,
 // in a window showing native UI, with the message Windows sends for it,
 // over whatever shows there: the content, or a web view's page.
@@ -1026,29 +874,6 @@ func TestWheelSurface(hwnd uintptr, x, y float64) bool {
 	lp := uintptr(uint16(int16(pt.Y)))<<16 | uintptr(uint16(int16(pt.X)))
 	procSendMessageW.Call(w.surface.hwnd, wmMouseWheel, wp, lp)
 	return true
-}
-
-// TestPinchSurface pinches a touchpad at (x, y), in DIPs, in a window
-// showing native UI, by scale, with the message Windows sends for it: the
-// wheel with Ctrl held, by less than a notch at a time. It reports the
-// scale the message makes, which rounds scale to a 360th of a doubling.
-func TestPinchSurface(hwnd uintptr, x, y, scale float64) (float64, bool) {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.surface == nil {
-		return 0, false
-	}
-	delta := int(math.Round(360 * math.Log2(scale)))
-	if delta%120 == 0 {
-		delta++ // a notch is a mouse wheel's
-	}
-	dpi := float64(w.surface.dpi()) / 96
-	pt := point{int32(x * dpi), int32(y * dpi)}
-	procClientToScreen.Call(w.surface.hwnd, uintptr(unsafe.Pointer(&pt)))
-	const mkControl = 0x0008
-	wp := uintptr(uint16(int16(delta)))<<16 | mkControl
-	lp := uintptr(uint16(int16(pt.Y)))<<16 | uintptr(uint16(int16(pt.X)))
-	procSendMessageW.Call(w.surface.hwnd, wmMouseWheel, wp, lp)
-	return math.Exp(float64(delta) / 120 * math.Ln2 / 3), true
 }
 
 // TestMaximizedRects returns, in pixels, a window's rectangle, the part of
@@ -1173,87 +998,6 @@ func TestGDIObjects() int {
 	return int(n)
 }
 
-// TestClickPage left-clicks (x, y), in CSS pixels, in the page of a
-// window's web view, with the mouse events of the DevTools protocol, as a
-// mouse does. It reports false for a window without a web view.
-func TestClickPage(hwnd uintptr, x, y float64) bool {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.webview == 0 {
-		return false
-	}
-	w.devtools("Input.dispatchMouseEvent", fmt.Sprintf(`{"type":"mousePressed","x":%g,"y":%g,"button":"left","buttons":1,"clickCount":1}`, x, y), func(string, error) {
-		if w.closed || w.webview == 0 {
-			return
-		}
-		w.devtools("Input.dispatchMouseEvent", fmt.Sprintf(`{"type":"mouseReleased","x":%g,"y":%g,"button":"left","buttons":0,"clickCount":1}`, x, y), nil)
-	})
-	return true
-}
-
-// TestRightClickPage right-clicks (x, y), in CSS pixels, in the page of a
-// window's web view, with the mouse events of the DevTools protocol, as a
-// mouse does. The page's context menu opens later. It reports false for a
-// window without a web view.
-func TestRightClickPage(hwnd uintptr, x, y float64) bool {
-	w := theBackend.windows[hwnd]
-	if w == nil || w.webview == 0 {
-		return false
-	}
-	for _, typ := range []string{"mousePressed", "mouseReleased"} {
-		w.devtools("Input.dispatchMouseEvent", fmt.Sprintf(`{"type":%q,"x":%g,"y":%g,"button":"right","buttons":2,"clickCount":1}`, typ, x, y), nil)
-	}
-	return true
-}
-
-// TestPageMenu returns the labels of the items of the popup menu the main
-// thread shows, without their mnemonics' ampersands, "-" for separators,
-// and false when it shows none: a page's context menu MyGo draws. The
-// menu WebView2 draws itself is not MyGo's to read.
-func TestPageMenu() ([]string, bool) {
-	popups := threadPopups()
-	if len(popups) == 0 {
-		return nil, false
-	}
-	labels := popupLabels(popups[0])
-	for i, l := range labels {
-		labels[i] = withoutAmpersands(l)
-	}
-	return labels, true
-}
-
-// TestChoosePageMenuItem chooses the item labeled label, without its
-// mnemonic's ampersand, of that menu, and reports whether it has one.
-func TestChoosePageMenuItem(label string) bool {
-	popups := threadPopups()
-	if len(popups) == 0 {
-		return false
-	}
-	for _, l := range popupLabels(popups[0]) {
-		if withoutAmpersands(l) == label {
-			return TestChoosePopupItem(l)
-		}
-	}
-	return false
-}
-
-// TestBackgroundThrottlingOff reports whether the page of a window, or of
-// its first web view, keeps running while it can't be seen: WebView2's
-// browser runs with unthrottledArguments, the one setting, which all
-// pages share.
-func TestBackgroundThrottlingOff(hwnd uintptr, webView bool) (off bool, settings int) {
-	w := theBackend.windows[hwnd]
-	if w != nil && webView {
-		if len(w.webViews) == 0 {
-			return false, 0
-		}
-		w = w.webViews[0]
-	}
-	if w == nil || w.controller == 0 {
-		return false, 0
-	}
-	return theBackend.envUnthrottled, 1
-}
-
 // TestThumbBarLive reports whether the shell has the window's thumbnail
 // toolbar, which it has once the taskbar button exists. Call on the main thread.
 func TestThumbBarLive(hwnd uintptr) bool {
@@ -1366,4 +1110,23 @@ func TestMenuPainted() (painted, ok bool) {
 		}
 	}
 	return false, true
+}
+
+func TestPinchSurface(hwnd uintptr, x, y, scale float64) (float64, bool) {
+	w := theBackend.windows[hwnd]
+	if w == nil || w.surface == nil {
+		return 0, false
+	}
+	delta := int(math.Round(360 * math.Log2(scale)))
+	if delta%120 == 0 {
+		delta++ // a notch is a mouse wheel's
+	}
+	dpi := float64(w.surface.dpi()) / 96
+	pt := point{int32(x * dpi), int32(y * dpi)}
+	procClientToScreen.Call(w.surface.hwnd, uintptr(unsafe.Pointer(&pt)))
+	const mkControl = 0x0008
+	wp := uintptr(uint16(int16(delta)))<<16 | mkControl
+	lp := uintptr(uint16(int16(pt.Y)))<<16 | uintptr(uint16(int16(pt.X)))
+	procSendMessageW.Call(w.surface.hwnd, wmMouseWheel, wp, lp)
+	return math.Exp(float64(delta) / 120 * math.Ln2 / 3), true
 }

@@ -140,7 +140,7 @@ func goSource(c *Catalog, pkg string, zipped bool) ([]byte, error) {
 	for _, k := range c.Keys {
 		var params, values []string
 		for _, p := range k.Params {
-			params = append(params, p.Go+" "+types[p.Type][0])
+			params = append(params, p.Go+" "+types[p.Type])
 			values = append(values, strconv.Quote(p.Name)+": "+p.Go)
 		}
 		args := "nil"

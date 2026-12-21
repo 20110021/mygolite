@@ -372,20 +372,13 @@ func accessPlaces(top, widget ptr) []int {
 }
 
 // presented reports whether GTK presents an accessible to assistive
-// technology (gtk_accessible_should_present, which GTK keeps to itself):
-// a widget shown, of a role, and not hidden, as the GtkFixed of web views
-// is once the surface has elements.
+// technology (gtk_accessible_should_present, which GTK keeps to itself).
 func presented(a ptr) bool {
 	if gTypeCheckInstanceIsA(a, gtkWidgetGetType()) && !gtkWidgetGetVisible(a) {
 		return false
 	}
 	if role := gtkAccessibleGetRole(a); role == 40 || role == 43 { // NONE, PRESENTATION
 		return false
-	}
-	for _, s := range surfaceAreas {
-		if s.web == a && s.access != nil && s.access.hidden {
-			return false
-		}
 	}
 	return true
 }

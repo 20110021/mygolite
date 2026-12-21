@@ -241,10 +241,8 @@ type surface struct {
 	// stacked those shown, in the order of their visuals. webHover is the
 	// web view under the pointer, and webCapture the one a press went to,
 	// which gets the mouse until the buttons are let go.
-	layer                *webLayer
-	placed               []platform.WebViewPlacement
-	stacked              []*window
-	webHover, webCapture *window
+	layer   *webLayer
+	stacked []*window
 }
 
 func registerSurfaceClass() {
@@ -1081,11 +1079,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	}
 	switch m {
-	case wmMouseMove, wmLButtonDown, wmLButtonDblClk, wmLButtonUp, wmRButtonDown, wmRButtonDblClk, wmRButtonUp,
-		wmMButtonDown, wmMButtonDblClk, wmMButtonUp, wmXButtonDown, wmXButtonDblClk, wmXButtonUp, wmMouseWheel, wmMouseHWheel:
-		if s.forwardMouse(m, wp, lp) {
-			return 0, true // the web view under the pointer takes it
-		}
 	case wmTimer:
 		if wp == timerIMEASCII {
 			procKillTimer.Call(hwnd, timerIMEASCII)
@@ -1097,15 +1090,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		if wp == timerUncloak {
 			procKillTimer.Call(hwnd, timerUncloak)
 			s.uncloak()
-			return 0, true
-		}
-		if wp == timerWebView {
-			procKillTimer.Call(hwnd, timerWebView)
-			for _, v := range s.w.webViews {
-				if webViewBuilt && v.asksAgain() {
-					v.createWebView()
-				}
-			}
 			return 0, true
 		}
 	}
@@ -1207,7 +1191,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			// gives the content the pointer's moves.
 			return 0, true
 		}
-		s.mouseLeft()
 		s.send(platform.SurfaceEvent{Kind: platform.PointerLeave})
 		return 0, true
 	case wmLButtonDown, wmLButtonDblClk, wmRButtonDown, wmRButtonDblClk, wmMButtonDown, wmMButtonDblClk:
@@ -1288,7 +1271,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		s.buttons = 0
 		if lp != hwnd {
-			s.webCapture = nil
 		}
 		return 0, true
 	case wmMouseWheel, wmMouseHWheel:
@@ -1317,9 +1299,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	case wmSetCursor:
 		if loword(lp) == htClient {
-			if s.webCursor() {
-				return 1, true // the page's
-			}
 			procSetCursor.Call(cursorHandle(s.cursor))
 			return 1, true
 		}
@@ -1676,4 +1655,10 @@ func (s *surface) menuShortcut(vk uintptr, roles bool) bool {
 	s.keyTaken, s.menuRan = true, true
 	w.b.menuCommand(cmd, w)
 	return true
+}
+
+// pinching reports whether a wheel message is a touchpad's pinch, which
+// Windows sends as scrolling by less than a notch with Ctrl held.
+func pinching(m uint32, wp uintptr) bool {
+	return m == wmMouseWheel && int16(hiword(wp))%120 != 0 && loword(wp)&0x0008 != 0 // MK_CONTROL
 }

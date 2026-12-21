@@ -81,11 +81,4 @@ func (w *Window) setActive(active bool) {
 	if c := w.conn; c != nil && c.ActiveChanged != nil {
 		c.ActiveChanged()
 	}
-	w.sendActive()
-	windows.Lock()
-	views := slices.Clone(w.webViews)
-	windows.Unlock()
-	for _, v := range views {
-		v.sendActive()
-	}
 }

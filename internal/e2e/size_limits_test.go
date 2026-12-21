@@ -14,7 +14,6 @@ import (
 // layout raises its minimum (#3719).
 func TestSizeLimitsResizeTheWindow(t *testing.T) {
 	w := newWindow(t, mygo.WindowOptions{X: 120, Y: 140, Width: 300, Height: 200})
-	w.Page().LoadHTML("<p>limits</p>", "")
 	eventually(t, "the window shown", w.IsVisible)
 	before := w.Bounds()
 	defer func() {
@@ -43,7 +42,6 @@ func TestSizeLimitsResizeTheWindow(t *testing.T) {
 // and those it is given later, as its Width and Height are.
 func TestSizeLimitsOfContent(t *testing.T) {
 	w := newWindow(t, mygo.WindowOptions{X: 120, Y: 140, Width: 300, Height: 200, UseContentSize: true, MinWidth: 320, MinHeight: 240})
-	w.Page().LoadHTML("<p>limits</p>", "")
 	eventually(t, "the window shown", w.IsVisible)
 	defer func() {
 		if t.Failed() {

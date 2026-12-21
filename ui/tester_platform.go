@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/surface"
 	"github.com/egoist/mygo/transfer"
 )
 
@@ -49,7 +50,7 @@ type DraggedData struct {
 	At      Point
 }
 
-func (h *testHost) webViewOf(v NativeWebView) platform.WebView { return v.SurfaceWebView(nil) }
+func (h *testHost) webViewOf(v surface.WebView) platform.WebView { return v.SurfaceWebView(nil) }
 
 func (h *testHost) embedView(view uintptr, gone func()) platform.WebView {
 	if h.plat.embed == nil {

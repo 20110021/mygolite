@@ -31,7 +31,6 @@ const (
 // the content too, a webview's of another process included. One that
 // cannot resize, or is maximized, leaves the whole top to the content.
 func TestCaptionlessTopEdge(t *testing.T) {
-	page := `<body style="margin:0"><div style="--app-region:drag;height:48px">drag</div></body>`
 	for name, c := range map[string]struct {
 		opts      mygo.WindowOptions
 		rightEdge bool // the edge reaches the top-right corner
@@ -46,10 +45,6 @@ func TestCaptionlessTopEdge(t *testing.T) {
 			opts := c.opts
 			opts.X, opts.Y, opts.Width, opts.Height = 120, 120, 420, 300
 			w := newWindow(t, opts)
-			if opts.Content == nil {
-				w.Page().LoadHTML(page, "")
-				waitFor(t, w, "document.readyState === 'complete'")
-			}
 			hit := func(x, y int32) (h uintptr) {
 				mygo.RunOnMain(func() { h = win.TestHitTest(w.NativeHandle(), x, y) })
 				return h

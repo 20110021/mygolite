@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/egoist/mygo/style"
 	"image"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -9,25 +10,7 @@ import (
 	"github.com/egoist/mygo/internal/surface"
 )
 
-// TestWebView is a web view that a Tester shows, in place of the
-// *mygo.WebView a window makes (mygo.Window.NewWebView), which a Tester,
-// having no window, cannot hold. An app's tests pass it to WebView where
-// the app passes its window's, and the element lays out, paints its
-// hole, takes the pointer (Tester.WebViewAt) and Tab as with a real one.
-//
-// Page is what the page shows: Tester.Image draws it in the hole,
-// stretched over the size the page lays out at, cut to the hole's corners
-// and to the scroll containers around it, and faded and scaled as the
-// window shows the page, so that a picture of a page takes part in an
-// app's comparisons of images. Nil leaves the hole empty, as a page not
-// loaded yet. It runs no page: a test that needs one runs in a window.
-//
-// The zero value is ready to use. A TestWebView shows in a Tester only:
-// a window shows nothing of it.
-//
-//	page := &ui.TestWebView{Page: snapshot}
-//	tt := ui.NewTester(func() { ui.WebView(page).Style(s.Width(400), s.Height(225)) }, 400, 225)
-//	img := tt.Image() // the snapshot where the page shows
+// TestWebView stands in for an embedded view in placement tests.
 type TestWebView struct {
 	Page image.Image
 
@@ -113,4 +96,27 @@ func (t *Tester) drawPages(img *image.RGBA, s *scene.Scene) {
 			img.Pix[i+c] += uint8((uint32(pages[i+c])*uint32(255-a) + 127) / 255)
 		}
 	}
+}
+
+func WebView(v surface.WebView) Element {
+	c := here()
+	el := c.add(kindBox).baseStyle(style.AlignSelf(style.Stretch))
+	if v != nil {
+		c.e.webs().show(el.id, v)
+	}
+	return el
+}
+func (t *Tester) WebViewAt(p Point) surface.WebView {
+	if w := t.webViewAt(p); w != nil {
+		return w.v
+	}
+	return nil
+}
+
+func (t *Tester) ImageWithPages() *image.RGBA {
+	img := t.Image()
+	if t.h.last != nil {
+		t.drawPages(img, t.h.last)
+	}
+	return img
 }

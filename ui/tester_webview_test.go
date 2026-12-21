@@ -50,7 +50,7 @@ func TestTesterWebViewPage(t *testing.T) {
 			})
 		})
 	}, 300, 200)
-	img := tt.Image()
+	img := tt.ImageWithPages()
 	for _, c := range []struct {
 		x, y int
 		want color.RGBA
@@ -75,7 +75,7 @@ func TestTesterWebViewPage(t *testing.T) {
 
 	// Without a page, the hole shows what is behind the window.
 	page.Page = nil
-	if got := tt.Image().RGBAAt(70, 45); got.A != 0 {
+	if got := tt.ImageWithPages().RGBAAt(70, 45); got.A != 0 {
 		t.Errorf("no page: %v", got)
 	}
 }
@@ -92,7 +92,7 @@ func TestTesterWebViewPageClipped(t *testing.T) {
 		})
 	}, 200, 200)
 	tt.SetScale(2)
-	img := tt.Image()
+	img := tt.ImageWithPages()
 	if b := img.Bounds(); b.Dx() != 400 || b.Dy() != 400 {
 		t.Fatalf("image of %v", b)
 	}

@@ -19,9 +19,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const flyoutPage = `<body style="margin:0;background:transparent">` +
-	`<button id="b" style="width:100%;height:100px;background:#fc0" onclick="window.clicked=(window.clicked||0)+1">x</button></body>`
-
 // TestFlyout places a flyout below an anchor in its parent, beyond the
 // parent's bottom edge, flips it above where the work area ends, and
 // keeps it next to the anchor as the parent moves.
@@ -43,14 +40,9 @@ func TestFlyout(t *testing.T) {
 		t.Errorf("flyout %+v does not extend beyond its parent %+v", f, p)
 	}
 
-	// A click in a flyout that is not focusable reaches its page and
-	// leaves the keyboard in the parent.
-	fl.Page().LoadHTML(flyoutPage, "")
-	waitFor(t, fl, "document.getElementById('b')")
 	parent.Focus()
 	eventually(t, "the parent focused", parent.IsFocused)
 	if click(fl, 50, 50) {
-		waitFor(t, fl, "window.clicked === 1")
 		if fl.IsFocused() || !parent.IsFocused() {
 			t.Errorf("after a click in the flyout: flyout focused %v, parent focused %v", fl.IsFocused(), parent.IsFocused())
 		}
@@ -200,8 +192,6 @@ func TestPopoverFlyout(t *testing.T) {
 	eventually(t, "the parent focused", parent.IsFocused)
 	fl := mygo.NewFlyout(mygo.FlyoutOptions{Parent: parent, Anchor: mygo.Rectangle{X: 100, Y: 20, Width: 80, Height: 24}, Width: 200, Height: 100, Popover: true})
 	defer fl.Destroy()
-	fl.Page().LoadHTML(flyoutPage, "")
-	waitFor(t, fl, "document.getElementById('b')")
 	if !fl.IsVisible() {
 		t.Fatal("the popover does not show")
 	}
@@ -216,9 +206,7 @@ func TestPopoverFlyout(t *testing.T) {
 	if fl.IsDestroyed() {
 		t.Fatal("hiding the popover closed it")
 	}
-	if appClick(fl, 50, 50) {
-		waitFor(t, fl, "window.clicked === 1")
-	}
+	appClick(fl, 50, 50)
 	if fl.IsDestroyed() {
 		t.Fatal("a click in the popover closed it")
 	}
@@ -347,55 +335,6 @@ func TestFlyoutEscape(t *testing.T) {
 	// It no longer does once its shortcut went.
 	mygo.RunOnMain(func() { handled.Set(false) })
 	escapeCloses(native, "the flyout of native UI closed")
-
-	parent.Focus()
-	eventually(t, "the parent focused", parent.IsFocused)
-	page := mygo.NewFlyout(mygo.FlyoutOptions{Parent: parent, Width: 150, Height: 100, Focusable: true})
-	defer page.Destroy()
-	page.Page().LoadHTML(`<input id=i autofocus>`, "")
-	waitFor(t, page, "document.activeElement && document.activeElement.id === 'i'")
-	eventually(t, "the page's flyout focused", page.IsFocused)
-	escapeCloses(page, "the page's flyout closed")
-
-	// A flyout of native UI showing a web view whose page has the
-	// keyboard closes on an Escape the page leaves.
-	parent.Focus()
-	eventually(t, "the parent focused", parent.IsFocused)
-	view := ui.NewSignal[*mygo.WebView](nil)
-	var shown atomic.Int32
-	reader := mygo.NewFlyout(mygo.FlyoutOptions{Parent: parent, Width: 150, Height: 100, Focusable: true, Content: ui.View(func() {
-		ui.Dynamic(func() {
-			if v := view.Get(); v != nil {
-				// The web view's element paints a hole: a box around it
-				// counts the frames.
-				ui.Box().Style(fill).Draw(countFrames(&shown)).Children(func() {
-					ui.WebView(v).Style(fill)
-				})
-			}
-		})
-	})})
-	defer reader.Destroy()
-	v, err := reader.NewWebView(mygo.WebViewOptions{Page: mygo.PageOptions{Untrusted: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mygo.RunOnMain(func() { view.Set(v) })
-	v.Page().LoadHTML(`<p>Text to read.</p><script>window.ready = true</script>`, "")
-	waitForPage(t, v.Page(), "window.ready")
-	// The frame painting the web view's element places the web view.
-	eventually(t, "a frame showing the web view", func() bool { return shown.Load() >= 1 })
-	eventually(t, "the reader focused", reader.IsFocused)
-	v.Focus()
-	waitForPage(t, v.Page(), "document.hasFocus()")
-	// Its web view, going with it, does not take the keyboard back to it:
-	// that would activate it again, after its parent was.
-	var again atomic.Int32
-	reader.OnFocus(func() { again.Add(1) })
-	escapeCloses(reader, "the reader closed")
-	mygo.RunOnMain(func() {}) // the events of its closing were reported
-	if n := again.Load(); n != 0 {
-		t.Errorf("the reader got the focus %d times as it closed", n)
-	}
 
 	// A popover of the system's (macOS) closes so too.
 	parent.Focus()
