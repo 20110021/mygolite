@@ -106,8 +106,7 @@ type Config struct {
 	// mygo.App.RegisterURLScheme where there is no installer.
 	URLSchemes []string `json:"urlSchemes"`
 	// FileAssociations are the types of files the app opens, which reach
-	// mygo.App.OnOpenFile. On Android they also make the app a target of
-	// the Share sheet for one or many files of their MIME types.
+	// mygo.App.OnOpenFile.
 	FileAssociations []FileAssociation `json:"fileAssociations"`
 	// I18n configures the catalogs of the app's messages, which make the
 	// languages it ships. Without it, the app ships English only.
@@ -117,8 +116,6 @@ type Config struct {
 	MacOS   MacOS    `json:"macos"`
 	Windows Windows  `json:"windows"`
 	Linux   Linux    `json:"linux"`
-	IOS     IOS      `json:"ios"`
-	Android Android  `json:"android"`
 
 	root string
 	file string // the configuration file, "" without one
@@ -165,11 +162,11 @@ type FileAssociation struct {
 	Ext []string `json:"ext"`
 	// Name describes the files, e.g. "Markdown Document".
 	Name string `json:"name"`
-	// MimeType of the files. Linux and Android identify files by it; the app defines
+	// MimeType of the files. Linux identifies files by it; the app defines
 	// an unregistered one (x-), and without one
 	// application/x-<name>-<first extension>.
 	MimeType string `json:"mimeType"`
-	// Role is "Editor" (default) or "Viewer" (macOS and iOS).
+	// Role is "Editor" (default) or "Viewer" (macOS).
 	Role string `json:"role"`
 }
 
@@ -272,206 +269,6 @@ type MacOSExtension struct {
 	// App Sandbox: macOS loads an app extension only in it. Its identifier
 	// starts with the app's and a dot, as com.example.app.share.
 	Path string `json:"path"`
-}
-
-// IOS configures the iOS app (mygo build -platform ios, ios/simulator).
-type IOS struct {
-	// Identifier is the iOS app's bundle identifier, in place of the
-	// identifier (default: the identifier): for an app whose bundle
-	// identifier was settled before, as one moving to MyGo that must update
-	// the app it replaces. iOS builds and their development app
-	// ("<identifier>.dev") use it; the other platforms the identifier.
-	Identifier string `json:"identifier"`
-	// MinimumSystemVersion is the oldest iOS version supported (default
-	// "17.0").
-	MinimumSystemVersion string `json:"minimumSystemVersion"`
-	// Team is the ID of the Apple developer team that signs the app for
-	// devices, as Xcode's Signing & Capabilities shows it.
-	Team string `json:"team"`
-	// ProvisioningProfile is the profile to sign with: its name, UUID or
-	// the path of a .mobileprovision (default: the installed profile that
-	// best fits the identifier and the distribution).
-	ProvisioningProfile string `json:"provisioningProfile"`
-	// Distribution is what the build is for: "app-store" (default, and
-	// TestFlight), "ad-hoc", "development" or "enterprise"; or "unsigned",
-	// an .ipa with no signature or profile, which needs neither, signed
-	// later, as a sideloading tool signs it.
-	Distribution string `json:"distribution"`
-	// MultipleWindows lets WindowOptions.OwnScene open windows of the system's
-	// own on iPad, beside each other (default: the app has one).
-	MultipleWindows bool `json:"multipleWindows"`
-	// BuildNumber is CFBundleVersion, which must grow with every upload of
-	// a version (default: the version).
-	BuildNumber string `json:"buildNumber"`
-	// Orientations are those the app turns to on iPhones: "portrait" and
-	// "landscape" (default both). iPads take every one.
-	Orientations []string `json:"orientations"`
-	// InfoPlist holds extra keys for the app's Info.plist, which replace
-	// MyGo's own, e.g. the usage descriptions of what the app asks for:
-	//   "NSCameraUsageDescription": "Scan documents with the camera."
-	InfoPlist map[string]any `json:"infoPlist"`
-	// AssociatedDomains are the hosts of the app's universal links, which
-	// reach mygo.App.OnOpenURL: "example.com" signs the app with the
-	// entitlement applinks:example.com, and a value with its own service, as
-	// "webcredentials:example.com", stays as it is. The provisioning profile
-	// needs the capability Associated Domains, and each host an
-	// apple-app-site-association file.
-	AssociatedDomains []string `json:"associatedDomains"`
-	// DarkIcon and TintedIcon are optional PNGs for the iOS 18 and later
-	// Home Screen. They use icon as the default appearance.
-	DarkIcon   string `json:"darkIcon"`
-	TintedIcon string `json:"tintedIcon"`
-	// LaunchScreen is what the system shows while the app starts (default:
-	// the system background).
-	LaunchScreen *IOSLaunchScreen `json:"launchScreen"`
-	// BackgroundModes are the app's UIBackgroundModes, as "audio", "fetch"
-	// or "remote-notification", with those its plugins ask for.
-	BackgroundModes []string `json:"backgroundModes"`
-	// Extensions are app extensions built apart, as a WidgetKit widget,
-	// a Live Activity's widget or a Network Extension's packet tunnel
-	// built with Xcode, which the app carries in PlugIns/, each signed
-	// with its own provisioning profile before the app.
-	Extensions []IOSExtension `json:"extensions"`
-}
-
-// IOSExtension is a prebuilt app extension of the iOS app.
-type IOSExtension struct {
-	// Path is the .appex, whose identifier starts with the app's and a
-	// dot, as com.example.app.tunnel or com.example.app.widget.
-	Path string `json:"path"`
-	// ProvisioningProfile is the profile to sign it with for
-	// ios.distribution: its name, UUID or the path of a .mobileprovision
-	// (default: the installed profile that best fits its identifier and the
-	// distribution, with the app's certificate).
-	ProvisioningProfile string `json:"provisioningProfile"`
-}
-
-// IOSLaunchScreen is the app's launch screen, which has no storyboard: a
-// UILaunchScreen in Info.plist that names a color and an image of the app's
-// asset catalog.
-type IOSLaunchScreen struct {
-	// Background is its color, as "#102030".
-	Background string `json:"background"`
-	// Image is a PNG shown centered, at the size of a 3x screen: a logo of
-	// 600x600 pixels takes 200x200 points.
-	Image string `json:"image"`
-}
-
-// Android configures the Android app (mygo build -platform android).
-type Android struct {
-	// Identifier is the Android app's package, in place of the identifier
-	// (default: the identifier): for an app whose package was settled
-	// before, as one moving to MyGo that must update the app it replaces.
-	// Android builds, their development app ("<identifier>.dev") and
-	// Google Play's uploads use it; the other platforms the identifier.
-	Identifier string `json:"identifier"`
-	// MinSdk is the oldest Android API level supported (default 26,
-	// Android 8.0).
-	MinSdk int `json:"minSdk"`
-	// VersionCode is the integer version Google Play orders uploads by
-	// (default: from the version, major×10000 + minor×100 + patch).
-	VersionCode int `json:"versionCode"`
-	// Permissions are those the manifest declares, in addition to INTERNET,
-	// as "android.permission.CAMERA" or just "CAMERA". With
-	// MANAGE_EXTERNAL_STORAGE the app also asks for the legacy storage of
-	// Android 10 (requestLegacyExternalStorage).
-	Permissions []string `json:"permissions"`
-	// Keystore is the keystore of the upload key that signs release
-	// builds, KeyAlias the key's alias in it; their passwords come from
-	// MYGO_ANDROID_KEYSTORE_PASSWORD and MYGO_ANDROID_KEY_PASSWORD
-	// (default: the latter the former). Without a keystore, builds are
-	// signed with the debug key.
-	Keystore string `json:"keystore"`
-	KeyAlias string `json:"keyAlias"`
-	// AppLinks are the hosts of the app's https deep links, verified by
-	// Android (android:autoVerify), which reach mygo.App.OnOpenURL: each
-	// serves /.well-known/assetlinks.json naming the app. "*.example.com"
-	// takes its subdomains; "example.com/s" only that path, leaving the
-	// host's other pages to the browser.
-	AppLinks []string `json:"appLinks"`
-	// ReceiveSharedText lists the app in Android's Share sheet for plain
-	// text and links (ACTION_SEND, text/plain). See mygo.App.OnOpenShare.
-	ReceiveSharedText bool `json:"receiveSharedText"`
-	// CleartextLocalhost lets the app's web views and requests reach
-	// localhost, 127.0.0.1 and ::1 over plain http, which Android refuses
-	// otherwise before Android 16: for a server of the app's own on the
-	// loopback, as a sidecar's. Every other host stays https only.
-	// Development builds always have it, and the dev server's host too.
-	CleartextLocalhost bool `json:"cleartextLocalhost"`
-
-	// dev is set on development builds' configuration, which reach the dev
-	// server over plain http.
-	dev bool
-	// AdaptiveIcon is the launcher icon of Android 8.0 and later, which the
-	// launcher masks and moves. Without it, launchers show icon as it is.
-	AdaptiveIcon *AndroidAdaptiveIcon `json:"adaptiveIcon"`
-	// Splash is the color of the screen the system shows while the app
-	// starts, as "#102030" (default: the theme's).
-	Splash string `json:"splash"`
-	// SplashDark is Splash's color while the system is in dark mode
-	// (default: Splash).
-	SplashDark string `json:"splashDark"`
-	// HideSplashIcon shows the splash of Android 12 and later without the
-	// app's icon, which it has by default: its color alone, as an iOS launch
-	// screen without an image, for an app whose first screen shows its own
-	// logo.
-	HideSplashIcon bool `json:"hideSplashIcon"`
-	// ExtractNativeLibs has the installer extract the app's native
-	// libraries to nativeLibraryDir, the one place an app may exec its own
-	// files from: for an executable that ships as lib<name>.so in a native
-	// module's jniLibs. By default they stay in the APK, uncompressed, and
-	// are loaded from it.
-	ExtractNativeLibs bool `json:"extractNativeLibs"`
-	// ABIs are those the app is built for, as "arm64", "arm" or "amd64"
-	// (or "arm64-v8a", "armeabi-v7a", "x86_64"): for an app whose native
-	// modules ship prebuilt libraries for some only, such as an executable
-	// it runs. The APK then carries no library of another ABI. Default:
-	// all three.
-	ABIs []string `json:"abis"`
-	// V1Signing signs the APK with the JAR signature (v1) as well as the
-	// newer schemes. Android does not need it from 7.0, so the build leaves
-	// it out from minSdk 24, but some phones' installers still refuse an
-	// APK without it.
-	V1Signing bool `json:"v1Signing"`
-	// LauncherAlias is the fully qualified name of the launcher's entry,
-	// for an app moving to MyGo from one whose launcher activity had
-	// another: launchers keep home-screen icons and pinned shortcuts by
-	// that name, and drop them when it vanishes. The entry is then an
-	// activity-alias of MyGoActivity under this name, and MyGoActivity
-	// itself has none, so the launcher shows one icon.
-	LauncherAlias string `json:"launcherAlias"`
-	// DisableNavigationBarContrast lets app content supply the background
-	// for the three-button navigation bar on Android 10 and later.
-	DisableNavigationBarContrast bool `json:"disableNavigationBarContrast"`
-	// TVBanner puts the app on Android TV's launcher: the banner it shows
-	// there, a 320x180dp PNG or vector drawable (.xml). The manifest then
-	// declares LEANBACK_LAUNCHER, and leanback and a touchscreen as not
-	// required, so TVs install it from a store too; phones are unchanged.
-	TVBanner string `json:"tvBanner"`
-	// Gradle configures the Gradle Wrapper the build runs, which downloads
-	// Gradle itself on its first build.
-	Gradle AndroidGradle `json:"gradle"`
-}
-
-// AndroidGradle configures the Gradle Wrapper.
-type AndroidGradle struct {
-	// Mirror is the URL of a directory serving Gradle's distributions as
-	// https://services.gradle.org/distributions does, such as a regional
-	// mirror's or a repository manager's: the wrapper downloads the
-	// version MyGo builds with, gradle-<version>-bin.zip, from there.
-	Mirror string `json:"mirror"`
-	// NetworkTimeout is how long the wrapper waits on that download, in
-	// milliseconds (default 10000).
-	NetworkTimeout int `json:"networkTimeout"`
-}
-
-// AndroidAdaptiveIcon is an icon of two layers.
-type AndroidAdaptiveIcon struct {
-	// Foreground is a square PNG, ideally 432x432 or more, with transparency
-	// around what it shows: launchers crop to the middle 72/108 of it.
-	Foreground string `json:"foreground"`
-	// Background is the color under it, as "#102030".
-	Background string `json:"background"`
 }
 
 // Notarize holds notarytool credentials stored in the keychain with
@@ -693,9 +490,6 @@ func (c *Config) validate() error {
 			return fmt.Errorf("i18n.dir %q is not a directory of the project: the catalogs are a Go package of their own, as locales", c.I18n.Dir)
 		}
 	}
-	if err := c.validateMobile(); err != nil {
-		return err
-	}
 	if c.DevURL != "" {
 		if u, err := url.Parse(c.DevURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("devUrl %q is not an http(s) URL", c.DevURL)
@@ -704,163 +498,12 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// validateMobile checks the sections of phones, which say what the stores
-// and the systems would refuse only much later.
-func (c *Config) validateMobile() error {
-	if c.Icon == "" && (c.IOS.DarkIcon != "" || c.IOS.TintedIcon != "") {
-		return errors.New("ios.darkIcon and ios.tintedIcon need a default icon (icon or resources/icon.png)")
-	}
-	for _, d := range c.IOS.AssociatedDomains {
-		// A value with a service keeps it; its host may name a mode, as
-		// applinks:example.com?mode=developer.
-		host := d
-		if _, after, ok := strings.Cut(d, ":"); ok {
-			host, _, _ = strings.Cut(after, "?")
-		}
-		if !hostRe.MatchString(host) {
-			return fmt.Errorf("ios.associatedDomains: %q is not a host, as example.com or applinks:example.com", d)
-		}
-	}
-	if l := c.IOS.LaunchScreen; l != nil {
-		if l.Background == "" && l.Image == "" {
-			return errors.New("ios.launchScreen needs a background or an image")
-		}
-		if l.Background != "" {
-			if _, err := parseHexColor(l.Background); err != nil {
-				return fmt.Errorf("ios.launchScreen.background: %w", err)
-			}
-		}
-	}
-	for _, m := range c.IOS.BackgroundModes {
-		if m == "" || strings.ContainsFunc(m, unicode.IsSpace) {
-			return fmt.Errorf("ios.backgroundModes: %q is not a mode, as audio or fetch", m)
-		}
-	}
-	names := map[string]bool{}
-	for i, e := range c.IOS.Extensions {
-		if !strings.HasSuffix(strings.TrimRight(e.Path, `/\`), ".appex") {
-			return fmt.Errorf("ios.extensions[%d].path: %q is not an app extension, as build/PacketTunnel.appex", i, e.Path)
-		}
-		name := filepath.Base(e.Path)
-		if names[name] {
-			return fmt.Errorf("ios.extensions[%d].path: another extension is %s, which PlugIns/ holds one of", i, name)
-		}
-		names[name] = true
-	}
-	for _, l := range c.Android.AppLinks {
-		h, path, ok := strings.Cut(l, "/")
-		if !hostRe.MatchString(h) || ok && !appLinkPathRe.MatchString(path) {
-			return fmt.Errorf("android.appLinks: %q is not a host, as example.com or *.example.com, or a host and a path, as example.com/s, without https://", l)
-		}
-	}
-	if a := c.Android.AdaptiveIcon; a != nil {
-		if a.Foreground == "" {
-			return errors.New("android.adaptiveIcon needs a foreground")
-		}
-		if _, err := parseHexColor(a.Background); err != nil {
-			return fmt.Errorf("android.adaptiveIcon.background: %w", err)
-		}
-	}
-	if id := c.IOS.Identifier; id != "" && !bundleIDRe.MatchString(id) {
-		return fmt.Errorf("ios.identifier: %q is not a bundle identifier, as com.example.app (two or more names of letters, digits and -)", id)
-	}
-	if id := c.Android.Identifier; id != "" && !packageRe.MatchString(id) {
-		return fmt.Errorf("android.identifier: %q is not a package, as com.example.app (two or more names of letters, digits and _, each starting with a letter)", id)
-	}
-	if a := c.Android.LauncherAlias; a != "" && !packageRe.MatchString(a) {
-		return fmt.Errorf("android.launcherAlias: %q is not a fully qualified class name, as com.example.app.MainActivity", a)
-	}
-	if b := c.Android.TVBanner; b != "" {
-		if ext := strings.ToLower(filepath.Ext(b)); ext != ".png" && ext != ".xml" {
-			return fmt.Errorf("android.tvBanner: %q is not a PNG or a vector drawable (.xml)", b)
-		}
-	}
-	if c.Android.Splash != "" {
-		if _, err := parseHexColor(c.Android.Splash); err != nil {
-			return fmt.Errorf("android.splash: %w", err)
-		}
-	}
-	if c.Android.SplashDark != "" {
-		if c.Android.Splash == "" {
-			return errors.New("android.splashDark needs android.splash")
-		}
-		if _, err := parseHexColor(c.Android.SplashDark); err != nil {
-			return fmt.Errorf("android.splashDark: %w", err)
-		}
-	}
-	for _, a := range c.Android.ABIs {
-		if androidABI(a) == "" {
-			return fmt.Errorf("android.abis: %q is not an ABI, as arm64, arm or amd64", a)
-		}
-	}
-	if m := c.Android.Gradle.Mirror; m != "" {
-		u, err := url.Parse(m)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "file") || strings.ContainsAny(m, "\r\n") {
-			return fmt.Errorf("android.gradle.mirror: %q is not an https, http or file URL", m)
-		}
-	}
-	if c.Android.Gradle.NetworkTimeout < 0 {
-		return fmt.Errorf("android.gradle.networkTimeout: %d is negative", c.Android.Gradle.NetworkTimeout)
-	}
-	return nil
-}
-
-// parseHexColor reads a color as "#rgb" or "#rrggbb".
-func parseHexColor(s string) ([3]uint8, error) {
-	hex, ok := strings.CutPrefix(s, "#")
-	if ok && len(hex) == 3 {
-		hex = string([]byte{hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]})
-	}
-	var out [3]uint8
-	if !ok || len(hex) != 6 {
-		return out, fmt.Errorf("%q is not a color, as #102030", s)
-	}
-	for i := range out {
-		v, err := strconv.ParseUint(hex[i*2:i*2+2], 16, 8)
-		if err != nil {
-			return out, fmt.Errorf("%q is not a color, as #102030", s)
-		}
-		out[i] = uint8(v)
-	}
-	return out, nil
-}
-
 var (
-	hostRe   = regexp.MustCompile(`^(\*\.)?[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$`)
 	nonIdent = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 	slugRe   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	schemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*$`)
 	extRe    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_+-]*$`)
-	// packageRe matches an Android package, as Android's build takes it.
-	packageRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
-	// appLinkPathRe matches the path of an app link after its host's
-	// slash, as s or open/app.
-	appLinkPathRe = regexp.MustCompile(`^[a-zA-Z0-9._~-]+(/[a-zA-Z0-9._~-]+)*$`)
-	// bundleIDRe matches a bundle identifier, as App Store Connect takes it.
-	bundleIDRe = regexp.MustCompile(`^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$`)
 )
-
-// forAndroid is the configuration of the Android app: its identifier is
-// android.identifier, when it is set.
-func (c *Config) forAndroid() *Config {
-	if c.Android.Identifier == "" {
-		return c
-	}
-	d := *c
-	d.Identifier = c.Android.Identifier
-	return &d
-}
-
-// forIOS is the configuration of the iOS app: its identifier is
-// ios.identifier, when it is set.
-func (c *Config) forIOS() *Config {
-	if c.IOS.Identifier == "" {
-		return c
-	}
-	d := *c
-	d.Identifier = c.IOS.Identifier
-	return &d
-}
 
 func (c *Config) applyDefaults() {
 	if c.Name == "" {
@@ -893,15 +536,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.MacOS.SigningIdentity == "" {
 		c.MacOS.SigningIdentity = "-"
-	}
-	if c.IOS.MinimumSystemVersion == "" {
-		c.IOS.MinimumSystemVersion = "17.0"
-	}
-	if c.IOS.Distribution == "" {
-		c.IOS.Distribution = "app-store"
-	}
-	if c.Android.MinSdk == 0 {
-		c.Android.MinSdk = 26
 	}
 	if c.MacOS.DMGTitle == "" {
 		c.MacOS.DMGTitle = c.Name

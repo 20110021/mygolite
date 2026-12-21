@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // App extensions of macOS (macos.extensions) are bundles the app builds
@@ -100,4 +102,30 @@ func bundleItems(app, dir string) ([]string, error) {
 		paths = append(paths, filepath.Join(app, "Contents", dir, e.Name()))
 	}
 	return paths, nil
+}
+
+func plistToJSON(raw []byte) ([]byte, error) {
+	cmd := exec.Command("plutil", "-convert", "json", "-r", "-o", "-", "-")
+	cmd.Stdin = bytes.NewReader(raw)
+	out, err := cmd.Output()
+	if err == nil {
+		return out, nil
+	}
+	// plutil's JSON takes no dates or data: turn them into strings first.
+	s := regexp.MustCompile(`<date>([^<]*)</date>`).ReplaceAll(raw, []byte("<string>$1</string>"))
+	s = regexp.MustCompile(`(?s)<data>(.*?)</data>`).ReplaceAllFunc(s, func(m []byte) []byte {
+		inner := regexp.MustCompile(`\s+`).ReplaceAll(m[6:len(m)-7], nil)
+		return append(append([]byte("<string>"), inner...), "</string>"...)
+	})
+	cmd = exec.Command("plutil", "-convert", "json", "-o", "-", "-")
+	cmd.Stdin = bytes.NewReader(s)
+	return cmd.Output()
+}
+
+func extensionIdentifier(identifier, appID, id string) (string, error) {
+	suffix, ok := strings.CutPrefix(id, identifier+".")
+	if !ok || suffix == "" {
+		return "", fmt.Errorf("its identifier %q does not start with %s, the app's and a dot", id, identifier+".")
+	}
+	return appID + "." + suffix, nil
 }

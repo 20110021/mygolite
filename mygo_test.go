@@ -2673,7 +2673,7 @@ func beforeRun() {
 				offMain <- fmt.Sprint("panicked: ", r)
 			}
 		}()
-		offMain <- fmt.Sprint(Native("test").Call(context.Background(), "ping", nil, nil))
+		offMain <- fmt.Sprint(Theme.IsDark())
 	}()
 	// An event for a frontend, as an app of one declares, so that generate
 	// mode has a client to write.
@@ -2701,7 +2701,7 @@ func beforeRun() {
 		fmt.Println("gtk css:", fb.StyleSheet == "headerbar {}")
 		fmt.Println("dock menu:", fb.DockMenu != nil && fb.DockMenu.Items[0].Label == "New Window")
 		go func() {
-			fmt.Println("native call off the main thread:", <-offMain)
+			fmt.Println("theme off the main thread:", <-offMain)
 			App.Quit()
 		}()
 	})
@@ -2731,7 +2731,7 @@ func TestBeforeRun(t *testing.T) {
 		"preferred off the main thread: [en-US]\n",
 		"region off the main thread: {Locale:en-US FirstWeekday:Sunday HourCycle:12}\n",
 		"dark: true\n", "gtk css: true\n", "dock menu: true\n",
-		"native call off the main thread: " + errors.ErrUnsupported.Error() + "\n"}
+		"theme off the main thread: true\n"}
 	for _, c := range needsAppCalls {
 		wants = append(wants, c.name+": mygo: "+c.name+" called before ")
 	}

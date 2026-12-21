@@ -68,7 +68,7 @@ The platform web (or js/wasm) builds an app of native UI for browsers into
 <out>/web: index.html, which loads the app, Go's wasm_exec.js and the app's
 WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	platforms := flags.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "comma separated GOOS/GOARCH targets, e.g. darwin/universal,linux/amd64,windows/amd64, or web for browsers")
-	debug := flags.Bool("debug", false, "keep development features such as the web inspector, and make Android's APK debuggable")
+	debug := flags.Bool("debug", false, "keep development features such as the inspector")
 	skipBuildCommand := flags.Bool("skip-build-command", false, "do not run buildCommand")
 	skipDMG := flags.Bool("skip-dmg", false, "do not create a disk image for macOS")
 	skipNotarize := flags.Bool("skip-notarize", false, "do not notarize even when macos.notarize is set")
@@ -177,14 +177,6 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 			}
 			continue
 		}
-		if mobile, ok := mobilePlatform(p); ok {
-			paths, err := mobile(c, opts)
-			built = append(built, paths...)
-			if err != nil {
-				return err
-			}
-			continue
-		}
 		goos, goarch, _ := strings.Cut(p, "/")
 		paths, err := buildPlatform(c, goos, goarch, opts)
 		built = append(built, paths...)
@@ -219,17 +211,14 @@ func buildPlatforms(raw string) ([]string, error) {
 		if isWebPlatform(p) {
 			continue
 		}
-		if _, ok := mobilePlatform(p); ok {
-			continue
-		}
 		goos, goarch, ok := strings.Cut(p, "/")
 		if !ok || goos == "" || goarch == "" || strings.Contains(goarch, "/") {
-			return nil, fmt.Errorf("invalid platform %q, want GOOS/GOARCH, web, ios or android", p)
+			return nil, fmt.Errorf("invalid platform %q, want GOOS/GOARCH, web", p)
 		}
 		switch goos {
 		case "darwin", "linux", "windows":
 		default:
-			return nil, fmt.Errorf("unsupported build platform %q: use darwin, linux, windows, web, ios or android", p)
+			return nil, fmt.Errorf("unsupported build platform %q: use darwin, linux, windows, web", p)
 		}
 	}
 	return targets, nil
@@ -677,9 +666,7 @@ func mygoSyso(name string) bool {
 }
 
 // checkSize fails when the compiled program at path has more than max bytes
-// (-max-size); max 0 is no limit. It checks executables, Android's
-// libraries and the WebAssembly of browsers, not iOS's archive, which Xcode
-// links.
+// (-max-size); max 0 is no limit.
 func checkSize(path string, max int64) error {
 	if max <= 0 {
 		return nil

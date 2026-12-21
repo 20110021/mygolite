@@ -32,8 +32,6 @@ Commands:
 	native <command>     make, check, call and build native modules in Swift,
 	                     Kotlin, Rust or Zig, experimental (mygo native help)
 	keygen               create the key pair that signs updates
-	devices              list the simulators, emulators and devices mygo dev -device takes
-	publish              upload a build to the App Store or Google Play
 	doctor               check that the development environment is ready
 	version              print the MyGo version
 
@@ -50,7 +48,7 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	// Ctrl+C leaves the line of a step in progress, not its spinner. mygo dev
 	// stops its app first.
-	if cmd == "build" || cmd == "native" || cmd == "generate" || cmd == "gen" || cmd == "init" || cmd == "publish" {
+	if cmd == "build" || cmd == "native" || cmd == "generate" || cmd == "gen" || cmd == "init" {
 		go func() {
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
@@ -79,10 +77,6 @@ func main() {
 		err = runNative(args)
 	case "doctor":
 		err = runDoctor(args)
-	case "devices":
-		err = runDevices(args)
-	case "publish":
-		err = runPublish(args)
 	case "keygen":
 		err = runKeygen(args)
 	case "sign-uninstaller": // run by makensis, see uninstallerSigning

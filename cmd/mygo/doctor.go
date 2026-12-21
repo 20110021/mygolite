@@ -193,21 +193,6 @@ func probeDoctor(emit func(doctorCheck)) {
 		ids := strings.Count(string(out), "Developer ID Application")
 		optional("codesign", "a Developer ID to sign apps for other Macs", ids > 0, fmt.Sprintf("%d Developer ID identities", ids))
 	}
-
-	// Phones: what is missing only warns, as desktop apps need none of it.
-	mobile := func(lines []doctorLine) {
-		for _, l := range lines {
-			status := doctorWarn
-			if l.good {
-				status = doctorPass
-			}
-			emit(doctorCheck{l.name, status, l.detail})
-		}
-	}
-	if runtime.GOOS == "darwin" {
-		mobile(iosDoctorLines(probeIOS()))
-	}
-	mobile(androidDoctorLines(probeAndroid()))
 }
 
 func or(s, fallback string) string {

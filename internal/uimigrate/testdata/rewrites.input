@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -47,6 +46,4 @@ func (a *app) view(c *ui.Context, query *ui.Signal[string], tab *ui.Signal[int],
 	_ = richtext.DefaultTheme(c.Theme())
 	_ = richtext.ParagraphStyle{Align: ui.End}
 	_ = glass.NewGroup(c)
-	t := c.Theme()
-	_ = mobile.SheetOptions{Background: &t.Surface}
 }

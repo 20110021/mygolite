@@ -843,11 +843,8 @@ func (appHandler) MemoryWarning()   { fire(&App.onMemoryWarning) }
 func (appHandler) DisplaysChanged() { Screen.changed() }
 func (appHandler) LocaleChanged()   { App.localeChangedFromSystem() }
 func (appHandler) PowerEvent(event string) {
-	switch event {
-	case "suspend":
+	if event == "suspend" {
 		App.writeState()
-	case "resume":
-		forgetKeptState()
 	}
 	Power.event(event)
 }

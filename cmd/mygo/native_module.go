@@ -16,14 +16,10 @@ import (
 // directory named after the language, and may be in several: the CLI
 // builds one per platform (moduleLang). On desktops that is the library
 // named after the module, which its package's mygo-plugin.json publishes
-// with no build, since its languages are how it builds. Phones build
-// their modules with the app, from their sources: iOS's Swift into
-// frameworks of the app (iosModules), Android's Kotlin into its Gradle
-// build (androidModules).
+// with no build, since its languages are how it builds.
 
 // moduleLang returns the language that implements the module in dir on
-// goos, or "" when none does: on iOS Swift, when its Package.swift names
-// iOS; on Android Kotlin; on macOS Swift first, when its Package.swift
+// goos, or "" when none does: on macOS Swift first, when its Package.swift
 // names macOS or no platform, which reaches Apple's frameworks, then Rust
 // and Zig; elsewhere Rust, then Zig. Swift serves Linux under go test and
 // go run only (prepareNative). lang, when not "", picks the module's
@@ -31,10 +27,6 @@ import (
 func moduleLang(dir, goos, lang string) string {
 	var langs []string
 	switch goos {
-	case "ios":
-		langs = []string{"swift"}
-	case "android":
-		langs = []string{"kotlin"}
 	case "darwin":
 		langs = []string{"swift", "rust", "zig"}
 	default:
@@ -43,10 +35,8 @@ func moduleLang(dir, goos, lang string) string {
 	if lang != "" {
 		langs = []string{lang}
 		switch {
-		case lang == "swift" && goos != "darwin" && goos != "linux" && goos != "ios",
-			lang == "kotlin" && goos != "android",
-			lang != "kotlin" && goos == "android",
-			lang != "swift" && goos == "ios":
+		case lang == "swift" && goos != "darwin" && goos != "linux",
+			lang == "kotlin":
 			langs = nil
 		}
 	}
@@ -54,11 +44,8 @@ func moduleLang(dir, goos, lang string) string {
 		if !nativegen.HasLang(dir, l) {
 			continue
 		}
-		if l == "swift" && (goos == "ios" || goos == "darwin") {
+		if l == "swift" && goos == "darwin" {
 			sys := "macos"
-			if goos == "ios" {
-				sys = "ios"
-			}
 			if !slices.Contains(nativegen.SwiftPlatformsOf(dir).OS, sys) {
 				continue
 			}

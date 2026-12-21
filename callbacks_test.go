@@ -64,13 +64,3 @@ func TestPageOnDidFinishLoad(t *testing.T) {
 		t.Errorf("the listener turned off was told of the load again: %d times", loads)
 	}
 }
-
-// TestWindowPopped checks that a window the user took off its stack is
-// closed, as its back button closes it.
-func TestWindowPopped(t *testing.T) {
-	w, _ := testWindow(t, WindowOptions{})
-	onMain(func() { (&windowHandler{w}).Popped() })
-	if onMainValue(func() bool { return w.native != nil }) {
-		t.Error("the popped window is still attached")
-	}
-}

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/internal/keepstate"
-	"github.com/egoist/mygo/internal/platform"
 )
 
 // What OnSaveState gives goes in a file of the app's, which the next launch
@@ -48,7 +47,7 @@ func (a *Application) keepStateInDevelopment() {
 	})
 }
 
-// writeState keeps what the app gives, on phones and under mygo dev.
+// writeState keeps what the app gives, under mygo dev.
 func (a *Application) writeState() {
 	a.mu.Lock()
 	save := a.saveState
@@ -56,7 +55,7 @@ func (a *Application) writeState() {
 	if save == nil {
 		return
 	}
-	if _, ok := backend().(platform.DeviceBackend); !ok && !inDevelopment() {
+	if !inDevelopment() {
 		return
 	}
 	data := save()
@@ -77,27 +76,6 @@ func (a *Application) writeState() {
 	}
 }
 
-// startedHidden reports whether the system started the app without showing it.
-func startedHidden() bool {
-	h, ok := backend().(interface{ StartedHidden() bool })
-	return ok && h.StartedHidden()
-}
-
-// forgetKeptState removes what was kept, as the app comes back to the screen: an
-// end while it's there is a crash or the user's, which what it kept in the
-// background has no business surviving.
-func forgetKeptState() {
-	if inDevelopment() {
-		return
-	}
-	if _, ok := backend().(platform.DeviceBackend); !ok {
-		return
-	}
-	if path, err := restorationFile(); err == nil {
-		os.Remove(path)
-	}
-}
-
 // restoredState reads what was kept, once.
 func restoredState() []byte {
 	needsApp("App.RestoredState")
@@ -105,23 +83,12 @@ func restoredState() []byte {
 	if err != nil {
 		return nil
 	}
-	if d, ok := backend().(interface{ WasEndedBySystem() bool }); ok && !d.WasEndedBySystem() && !inDevelopment() && !startedHidden() {
-		os.Remove(path)
-		return nil
-	}
-	if _, ok := backend().(platform.DeviceBackend); !ok && !inDevelopment() {
+	if !inDevelopment() {
 		return nil
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
-	}
-	// Kept for a restart right after this one, under mygo dev, which comes
-	// before the next write, and for a launch out of sight, as for a background
-	// task, after which the system may end the app again with nothing newer
-	// written.
-	if !inDevelopment() && !startedHidden() {
-		os.Remove(path)
 	}
 	return data
 }

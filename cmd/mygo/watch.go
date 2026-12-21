@@ -81,11 +81,6 @@ func listBuildInputs(c *Config) (*buildInputs, error) {
 	if c.Icon != "" {
 		in.files = append(in.files, c.path(c.Icon))
 	}
-	for _, icon := range []string{c.IOS.DarkIcon, c.IOS.TintedIcon} {
-		if icon != "" {
-			in.files = append(in.files, c.path(icon))
-		}
-	}
 	for _, icon := range []string{c.MacOS.Icon, c.Windows.Icon} {
 		if icon == "" {
 			continue
@@ -97,12 +92,6 @@ func listBuildInputs(c *Config) (*buildInputs, error) {
 		} else {
 			in.files = append(in.files, icons...)
 		}
-	}
-	if a := c.Android.AdaptiveIcon; a != nil {
-		in.files = append(in.files, c.path(a.Foreground))
-	}
-	if l := c.IOS.LaunchScreen; l != nil && l.Image != "" {
-		in.files = append(in.files, c.path(l.Image))
 	}
 	if c.MacOS.Entitlements != "" {
 		in.files = append(in.files, c.path(c.MacOS.Entitlements))

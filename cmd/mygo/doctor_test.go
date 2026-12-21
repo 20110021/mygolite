@@ -69,7 +69,7 @@ func TestDoctorCommandJSON(t *testing.T) {
 			if report.SchemaVersion != 1 || report.Platform != "linux" || report.Arch != runtime.GOARCH || report.OK != (test.exitCode == 0) {
 				t.Errorf("unexpected report metadata: %s", out)
 			}
-			want := map[string]doctorStatus{"go": doctorPass, "gtk": doctorPass, "vulkan": doctorSkip, "webkit": test.webkit, "bun": doctorSkip, "android": doctorWarn}
+			want := map[string]doctorStatus{"go": doctorPass, "gtk": doctorPass, "vulkan": doctorSkip, "webkit": test.webkit, "bun": doctorSkip}
 			for _, check := range report.Checks {
 				if status, ok := want[check.Name]; ok {
 					if check.Status != status {

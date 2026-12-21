@@ -76,7 +76,7 @@ func newProject(path, name, module string) (string, templateData, error) {
 	}
 	id := strings.ReplaceAll(data.Slug, "-", "")
 	if id[0] <= '9' {
-		id = "app" + id // the names of an Android package start with a letter
+		id = "app" + id
 	}
 	data.Identifier = "com.example." + id
 	return dir, data, nil
@@ -125,7 +125,7 @@ func initNative(dir string, data templateData, local string) error {
 	if err := writeProject(dir, nativeTemplate, data, local); err != nil {
 		return err
 	}
-	fmt.Printf("\nCreated %s. Next steps:\n\n  cd %s\n  go tool mygo dev      # develop with live reload\n  go tool mygo dev -platform ios      # on the iOS simulator (needs Xcode)\n  go tool mygo dev -platform android  # on an Android device or emulator (needs Android Studio)\n  go test               # test the view without a window\n  go tool mygo build    # package the app\n\n", data.Name, relPath(dir))
+	fmt.Printf("\nCreated %s. Next steps:\n\n  cd %s\n  go tool mygo dev      # develop with live reload\n  go test               # test the view without a window\n  go tool mygo build    # package the app\n\n", data.Name, relPath(dir))
 	return nil
 }
 

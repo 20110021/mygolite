@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -50,6 +49,4 @@ func (a *app) view(query *ui.Signal[string], tab *ui.Signal[int], gain *ui.Signa
 	_ = richtext.ParagraphStyle{Align: richtext.AlignEnd}
 	// TODO(mygo 1.0): glass.NewGroup takes the group's settings in 1.0: set its Radius, Merge, Tint… in the glass.Group literal, not on the group after; Merge 0 is now 24, a negative Merge keeps panes apart; Pane is a method of the *glass.GroupElement it returns
 	_ = glass.NewGroup(glass.Group{})
-
-	_ = mobile.SheetOptions{Background: s.Palette.Surface}
 }

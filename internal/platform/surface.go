@@ -283,7 +283,7 @@ type Reserved struct {
 // TouchSurface is a Surface of a touch screen, whose system has more to say
 // to fingers than pixels.
 type TouchSurface interface {
-	// Haptic plays a haptic (DeviceBackend.Haptic).
+	// Haptic plays a haptic.
 	Haptic(kind string)
 	// ShowEditMenu shows the system's menu of the editing commands named, of
 	// "cut", "copy", "paste" and "selectAll", at a point in DIPs; they come as
@@ -373,14 +373,6 @@ type StackScreen struct {
 	// PreventPop disables swipe-back on iOS and makes the back button
 	// report SurfaceStackPopAttempt while this screen is on top.
 	PreventPop bool
-}
-
-// PluginViewSurface is a Surface that holds native views of plugins' native
-// code, as it does web views: under it, where its frames leave holes. The
-// WebView of one has no page: only its place, its keyboard and Close do
-// anything.
-type PluginViewSurface interface {
-	NewPluginView(viewType string, args []byte, h WindowHandler) (WebView, error)
 }
 
 // IdleSurface is a Surface that can give back memory once frames stop.
