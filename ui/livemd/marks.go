@@ -117,9 +117,11 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 			r.readHeading(i, b)
 		case parser.Paragraph, parser.TableCell:
 			in := md.Inlines(i)
-			r.readInlines(in, 0, -1)
 			if b.Kind == parser.Paragraph && len(r.levels) == 0 {
 				r.readImage(in)
+			}
+			if !r.image {
+				r.readInlines(in, 0, -1)
 			}
 		}
 	}
@@ -137,10 +139,27 @@ func (r *lineReader) readImage(in []parser.Inline) {
 		if x := &in[i]; x.Kind == parser.Image && x.Start >= r.start && x.End <= r.end {
 			if strings.TrimSpace(r.text[:x.Start-r.start]) == "" && strings.TrimSpace(r.text[x.End-r.start:]) == "" {
 				r.image, r.dest = true, x.Dest
+				r.putImage(x.Start, x.End)
 			}
 			return
 		}
 	}
+}
+
+// putImage has the marks of an image from start to end be faint, around
+// what the user writes in it.
+func (r *lineReader) putImage(start, end int) {
+	s := r.text[start-r.start : end-r.start]
+	r.put(start, 0, content, 0)
+	n := strings.LastIndex(s, "](")
+	if n < 0 || !strings.HasSuffix(s, ")") {
+		return // of an address elsewhere
+	}
+	r.put(start+2, 0, faint, 0)
+	r.put(start+n, 0, content, 0)
+	r.put(start+n+2, 0, faint, 0)
+	r.put(end-1, 0, content, 0)
+	r.put(end, 0, faint, 0)
 }
 
 // underlines reports whether text is the line of = or - under a setext

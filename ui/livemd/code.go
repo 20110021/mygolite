@@ -68,7 +68,7 @@ func (r *lineReader) readCode() {
 // styleOf returns the text style of a line that reads as info.
 func (lk *look) styleOf(info *lineInfo) text.Style {
 	s := lk.lineStyle(info.heading)
-	if info.code != noCode || info.table != noTable {
+	if info.code != noCode || info.table != noTable || info.image {
 		s.Family, s.Size, s.LineHeight = lk.CodeFont, s.Size*lk.CodeSize, codeLineHeight
 	}
 	return s

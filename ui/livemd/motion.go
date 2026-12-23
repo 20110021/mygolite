@@ -116,10 +116,11 @@ func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, fl
 // the caret near what shows, and reports whether it does.
 func (ed *editor) glide(i int, y, h float32) bool {
 	need, ok := ed.outOfView(i, y, h)
-	if !ok || ed.still || abs32(need) > ed.el.LayoutBounds().H/2 {
+	if !ok || ed.still || abs32(need) > ed.glideReach(i) {
 		return false
 	}
 	if need == 0 {
+		ed.wholeY, _ = ed.rowTop(i)
 		return true
 	}
 	if !ed.gliding {
@@ -128,6 +129,29 @@ func (ed *editor) glide(i int, y, h float32) bool {
 	ed.glideFrom = ed.c.Now()
 	ed.glideLoop.Start()
 	return true
+}
+
+// caretPart returns the part of line i to show for the caret, from its row's
+// top: the caret's visual line, and, as the caret goes there, the picture of
+// an image, as far as the view has room.
+func (ed *editor) caretPart(i int, lv *lineView, goes bool) (y, h float32) {
+	_, y, h = ed.caretIn(i, lv)
+	y, h = lv.above+y, max(h, 1)
+	if goes && lv.key.pic != nil {
+		h = max(h, min(lv.above+lv.textH+lv.below-y, ed.el.LayoutBounds().H))
+	}
+	return y, h
+}
+
+// glideReach returns how far the view glides to show the caret in line i:
+// further, it is there at once. To a line next to the caret's last, it is as
+// far as the picture between them is high.
+func (ed *editor) glideReach(i int) float32 {
+	h := ed.el.LayoutBounds().H
+	if j, ok := ed.index(ed.slide.id); ok && abs(i-j) <= 1 {
+		return max(h, pictureHeight+2*ed.pictureGap()+4*ed.look.rowHeight())
+	}
+	return h / 2
 }
 
 // glideStep is a frame of a glide, and reports whether another follows.
@@ -142,12 +166,14 @@ func (ed *editor) glideOn(f ui.Frame) bool {
 		ed.glideNew, d = false, motionStep
 	}
 	i := ed.caretPara()
-	lv := ed.rows[ed.ids[i]]
-	if lv == nil || lv.t == nil || !ed.focused || ed.dragging {
+	if !ed.focused || ed.dragging {
 		return false
 	}
-	_, y, h := ed.caretIn(i, lv)
-	need, ok := ed.outOfView(i, lv.above+y, h)
+	lv := ed.view(i, ed.width)
+	y, h := ed.caretPart(i, lv, ed.whole)
+	need, ok := ed.outOfView(i, y, h)
+	at, _ := ed.rowTop(i)
+	ed.wholeY = at
 	if !ok || need == 0 {
 		return false
 	}
@@ -159,28 +185,52 @@ func (ed *editor) glideOn(f ui.Frame) bool {
 		s = spring{}
 	}
 	ed.glideV = s.v
+	ed.wholeY = at - (need - s.x)
 	return ed.list.ScrollBy(need-s.x) && !last
 }
 
 // outOfView returns how far the part of line i from y down, h high, is
-// below what shows, or, negative, above, and false where its row is not
-// laid out.
+// below what shows, or, negative, above, and false where neither its row nor
+// one next to it is laid out.
 func (ed *editor) outOfView(i int, y, h float32) (float32, bool) {
-	lv := ed.rows[ed.ids[i]]
-	if lv == nil || !lv.el.Valid() || lv.t == nil {
+	at, ok := ed.rowTop(i)
+	if !ok {
 		return 0, false
 	}
-	b, eb := lv.el.LayoutBounds(), ed.el.LayoutBounds()
-	if b.H <= 0 {
-		return 0, false
-	}
-	switch top := b.Y + y - eb.Y; {
+	eb := ed.el.LayoutBounds()
+	switch top := at + y - eb.Y; {
 	case top < 0:
 		return top, true
 	case top+h > eb.H:
 		return min(top+h-eb.H, top), true
 	}
 	return 0, true
+}
+
+// rowTop returns where the row of line i is, or is to be next to one that
+// is laid out: the list has no rows far out of view, as past a picture.
+func (ed *editor) rowTop(i int) (float32, bool) {
+	row := func(i int) (ui.Rect, bool) {
+		if i < 0 || i >= len(ed.ids) {
+			return ui.Rect{}, false
+		}
+		lv := ed.rows[ed.ids[i]]
+		if lv == nil || !lv.el.Valid() || lv.t == nil {
+			return ui.Rect{}, false
+		}
+		b := lv.el.LayoutBounds()
+		return b, b.H > 0
+	}
+	if b, ok := row(i); ok {
+		return b.Y, true
+	}
+	if b, ok := row(i - 1); ok {
+		return b.Y + b.H, true
+	}
+	if b, ok := row(i + 1); ok {
+		return b.Y - ed.view(i, ed.width).h, true
+	}
+	return 0, false
 }
 
 // turn is a line on its way from one layout to the next as marks show or

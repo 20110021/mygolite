@@ -306,6 +306,13 @@ func (ed *editor) loaded(p *picture, l loadedPicture) {
 	}
 	p.gen++
 	ed.trimPictures()
+	if i := ed.caretPara(); was.h != l.h && ed.whole && ed.focused && !ed.dragging && ed.view(i, ed.width).key.pic == p {
+		// The caret went there before the picture was: it shows now, unless
+		// the user has scrolled since.
+		if at, ok := ed.rowTop(i); ok && (ed.gliding || abs32(at-ed.wholeY) < ed.look.rowHeight()/2) {
+			ed.reveal, ed.revealSoft = true, true
+		}
+	}
 	ed.refresh()
 }
 

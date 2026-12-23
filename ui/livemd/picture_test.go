@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -289,5 +290,110 @@ func TestSearchInPicture(t *testing.T) {
 	tt.Advance(time.Second)
 	if lv := ed.view(1, ed.width); !lv.key.source || len(ed.found(1, lv)) != 1 {
 		t.Error("what was found does not show")
+	}
+}
+
+// An image's source reads as a table's does: what the user writes in it
+// stands out from its marks.
+func TestImageSource(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{"![灯 **火**](a(1).png)", "[![]灯 **火**[](]a(1).png[)]"},
+		{"　　![](a.png)　", "　　[![](]a.png[)]　"},
+		{"![灯][一]\n\n[一]: a.png", "![灯][一]"},
+	} {
+		d := NewDocument(c.src)
+		s, at := d.text.line(0)
+		in, got, from := readLine(d.parsed(), s, at), "", 0
+		for _, seg := range in.segments {
+			end := runeOffset(s, seg.end)
+			if x := s[from:end]; seg.role == faint {
+				got += "[" + x + "]"
+			} else {
+				got += x
+			}
+			from = end
+		}
+		if got != c.want || !in.image {
+			t.Errorf("%q reads %q, want %q", c.src, got, c.want)
+		}
+	}
+}
+
+// The caret going to an image by the keys brings its picture into view, also
+// one that loads after it came, but not once the user has scrolled.
+func TestPictureShowsWithCaret(t *testing.T) {
+	const line = 20
+	src := strings.Repeat("前文\n", line) + "![](a.png)\n\n" + strings.Repeat("后文\n", 30)
+	// below returns how far the picture's end is out of view.
+	below := func(ed *editor) float32 {
+		at, _ := ed.rowTop(line)
+		return at + ed.view(line, ed.width).h - 400
+	}
+	setup := func(size int) (*ui.Tester, *editor, string) {
+		dir := t.TempDir()
+		writePicture(t, filepath.Join(dir, "a.png"), size, size/2)
+		tt, ed := newTester(t, src, Options{ImageDirFunc: func() string { return dir }})
+		ed.doc.SetSelection(ed.text.paraStart(line-1), ed.text.paraStart(line-1))
+		tt.Frame()
+		return tt, ed, dir
+	}
+	// Loaded before.
+	tt, ed, _ := setup(1200)
+	for range 3 {
+		settlePictures(t, tt, ed)
+	}
+	if below(ed) < 100 {
+		t.Fatalf("the picture shows already: %v", below(ed))
+	}
+	tt.Key(0, ui.KeyDown)
+	settle(tt)
+	if y := below(ed); ed.caretPara() != line || abs32(y) > 1 {
+		t.Errorf("the picture ends %v below the view", y)
+	}
+	// A click there leaves the view.
+	tt, ed, _ = setup(1200)
+	for range 3 {
+		settlePictures(t, tt, ed)
+	}
+	ed.list.ScrollBy(60)
+	tt.Frame()
+	was := below(ed)
+	b := ed.rows[ed.ids[line]].el.LayoutBounds()
+	tt.ClickAt(ui.Point{X: b.X + 60, Y: b.Y + 30})
+	settle(tt)
+	if y := below(ed); ed.caretPara() != line || y < was-1 {
+		t.Errorf("a click on line %d takes the picture from %v to %v", ed.caretPara(), was, y)
+	}
+	// Loading late, and with the user gone.
+	for _, scroll := range []float32{0, 80} {
+		tt, ed, dir := setup(1200)
+		pic := filepath.Join(dir, "a.png")
+		if err := os.Rename(pic, pic+"x"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(0, ui.KeyDown)
+		for range 3 {
+			settlePictures(t, tt, ed)
+		}
+		if err := os.Rename(pic+"x", pic); err != nil {
+			t.Fatal(err)
+		}
+		if scroll > 0 {
+			ed.list.ScrollBy(-scroll)
+			tt.Frame()
+		}
+		was, _ := ed.rowTop(line)
+		ed.checkPictures()
+		settlePictures(t, tt, ed)
+		settle(tt)
+		if ed.view(line, ed.width).key.pic.shown.h == 0 {
+			t.Fatal("the picture did not load")
+		}
+		if y := below(ed); scroll == 0 && abs32(y) > 1 {
+			t.Errorf("a picture loaded late ends %v below the view", y)
+		}
+		if at, _ := ed.rowTop(line); scroll > 0 && abs32(at-was) > 1 {
+			t.Errorf("the view goes from %v to %v though the user scrolled", was, at)
+		}
 	}
 }

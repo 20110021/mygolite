@@ -5,6 +5,7 @@ import (
 	"image/draw"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,51 @@ func BenchmarkTurnFrame(b *testing.B) {
 			b.StartTimer()
 		}
 		tt.Frame()
+	}
+}
+
+// Past a picture, higher than half the view, the view glides too.
+func TestViewGlidesPastPictures(t *testing.T) {
+	for _, height := range []int{675, 2000} {
+		dir := t.TempDir()
+		writePicture(t, filepath.Join(dir, "a.png"), 1200, height)
+		tt, ed := newTester(t, strings.Repeat("前文\n", 20)+"![](a.png)\n\n"+strings.Repeat("后文\n", 30), Options{ImageDirFunc: func() string { return dir }})
+		const line = 20
+		ed.doc.SetSelection(ed.text.paraStart(line), ed.text.paraStart(line))
+		for range 4 {
+			settlePictures(t, tt, ed) // each may bring the next into view
+		}
+		top := func() float32 {
+			y, ok := ed.rowTop(line)
+			if !ok {
+				t.Fatal("the picture's line is not laid out")
+			}
+			return y
+		}
+		press := func(key ui.Key, to int) {
+			t.Helper()
+			was, start, most, steps := top(), top(), float32(0), []float32{}
+			tt.Key(0, key)
+			for range 40 {
+				now := top()
+				most, was = max(most, abs32(now-was)), now
+				steps = append(steps, now)
+				tt.Frame()
+			}
+			far := abs32(was - start)
+			if ed.caretPara() != to || far < 200 || most > far/4 {
+				t.Errorf("a picture %d high: to line %d, %v far, %v in a frame: %v", height, ed.caretPara(), far, most, steps)
+			}
+			lv := ed.view(to, ed.width)
+			_, y, h := ed.caretIn(to, lv)
+			if need, ok := ed.outOfView(to, lv.above+y, h); !ok || need != 0 {
+				t.Errorf("the caret is %v out of view", need)
+			}
+		}
+		press(ui.KeyDown, line+1)
+		// The line of the picture is above the view now.
+		ed.list.ScrollBy(ed.view(line, ed.width).h - 60 + top())
+		tt.Frame()
+		press(ui.KeyUp, line)
 	}
 }

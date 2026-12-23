@@ -84,7 +84,9 @@ func (ed *editor) menuPress(p ui.Point) {
 	if a, z := ed.selection(); a == z || i < a || i > z {
 		ed.commitCompose()
 		ed.hasDesired = false
+		ed.pointing = true
 		ed.moveTo(i, aff, false)
+		ed.pointing = false
 	}
 }
 

@@ -128,10 +128,15 @@ type editor struct {
 	// or -1, and dropped the last one.
 	gap, dropped int
 	gliding      bool
-	glideNew     bool    // no frame of it yet
-	glideV       float32 // how fast it goes
-	still        bool    // the desktop asks for less motion
-	glideFrom    time.Time
+	// pointing says a right-click is moving the caret, and whole that keys
+	// moved it: the picture of an image it goes to shows too. wholeY is
+	// where its row was once that was so.
+	pointing, whole bool
+	wholeY          float32
+	glideNew        bool    // no frame of it yet
+	glideV          float32 // how fast it goes
+	still           bool    // the desktop asks for less motion
+	glideFrom       time.Time
 	// revealHeld keeps the caret where the list holds it rather than
 	// revealing it, after an edit that set the selection.
 	revealHeld bool
@@ -547,8 +552,7 @@ func (ed *editor) refresh() {
 		held := ed.revealHeld && ed.caretHeld(i)
 		ed.revealHeld = false
 		if lv := ed.view(i, ed.width); !held {
-			_, cy, ch := ed.caretIn(i, lv)
-			y, h := lv.above+cy, max(ch, 1)
+			y, h := ed.caretPart(i, lv, soft && ed.whole)
 			if s := ed.searching(); s != nil && s.at() >= 0 {
 				// A match shows with some of the text around it.
 				room := max(0, min(matchRoom, (ed.el.LayoutBounds().H-h)/3))
@@ -680,7 +684,7 @@ func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
 	d.unlock()
 	ed.anchor, ed.caret, ed.affinity = anchor, caret, affinity
 	ed.slide.typed, ed.typed = false, typed{}
-	ed.reveal, ed.revealSoft = true, true
+	ed.reveal, ed.revealSoft, ed.whole = true, true, !ed.dragging && !ed.pointing
 	ed.restartBlink()
 	ed.refresh()
 }
