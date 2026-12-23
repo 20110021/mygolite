@@ -45,6 +45,7 @@ type caretLayer struct {
 	at     nodeID
 	gen    uint32
 	rect   scene.Rect
+	radius float32
 	color  style.Color
 	breath Breath
 	since  time.Time // when it came to rest there
@@ -67,15 +68,19 @@ func (e *engine) breathesCaret() bool {
 	return ok && !e.reduceMotion && h.breathesCaret()
 }
 
-// Caret draws the window's text caret, r, from a Draw function. While it
+// Caret draws the window's text caret, r, its corners rounded by radius, from a Draw
+// function. While it
 // moves, and for b.Rest from since, when it last changed otherwise, the
 // frames show it, together with the text around it. Then, where
 // Context.BreathesCaret, the system draws it over the window and fades it
 // as b says, for which the window draws no frame.
-func (p *Painter) Caret(r Rect, c style.Color, since time.Time, b Breath) {
+func (p *Painter) Caret(r Rect, c style.Color, radius float32, since time.Time, b Breath) {
 	e, px := p.e, p.snap(r)
+	// It starts on a whole pixel and is as wide as asked, to half a pixel,
+	// wherever it is: snapped, a width between two would come and go.
+	px.W = max(round(r.W*p.scale*2)/2, 1)
 	if p.at == 0 || p.copying || p.layerOf != 0 || p.xf.Set || p.opacity != 1 || px.Empty() || !e.breathesCaret() {
-		p.Fill(r, c, 0)
+		p.caretFill(px, c, radius)
 		return
 	}
 	if e.caret == nil {
@@ -83,8 +88,8 @@ func (p *Painter) Caret(r Rect, c style.Color, since time.Time, b Breath) {
 	}
 	k, now := e.caret, p.Now()
 	c = e.theme.Resolve(c)
-	if gen := e.n(p.at).gen; k.at != p.at || k.gen != gen || k.rect != px || k.color != c || k.breath != b || !k.reset.Equal(since) {
-		*k = caretLayer{at: p.at, gen: gen, rect: px, color: c, breath: b, since: now, reset: since, serial: k.serial + 1, covered: k.covered, placed: k.placed}
+	if gen := e.n(p.at).gen; k.at != p.at || k.gen != gen || k.rect != px || k.radius != radius || k.color != c || k.breath != b || !k.reset.Equal(since) {
+		*k = caretLayer{at: p.at, gen: gen, rect: px, radius: radius, color: c, breath: b, since: now, reset: since, serial: k.serial + 1, covered: k.covered, placed: k.placed}
 	}
 	rested := now.Sub(k.since)
 	k.layered = rested >= b.Rest && !k.covered
@@ -98,8 +103,17 @@ func (p *Painter) Caret(r Rect, c style.Color, since time.Time, b Breath) {
 	default:
 		show = style.Transparent
 	}
-	p.Fill(r, show, 0)
+	p.caretFill(px, show, radius)
 	p.s.Ops[len(p.s.Ops)-1].Caret = true
+}
+
+// caretFill fills r, in pixels.
+func (p *Painter) caretFill(r scene.Rect, c style.Color, radius float32) {
+	c = p.e.theme.Resolve(c)
+	op := p.newOp()
+	op.Kind, op.Rect, op.Radii, op.Continuous, op.Color = scene.OpFill, r, p.radii(radius), continuousCorners, sceneColor(c)
+	op.Wide = p.wide(c, style.Color{}, style.Color{})
+	p.added(op)
 }
 
 // placeCaret tells the system where the frame painted, s, shows the caret,
@@ -126,10 +140,14 @@ func (e *engine) placeCaret(s *scene.Scene) {
 			if d <= 0 {
 				d = 1
 			}
+			zoom := s.Zoom
+			if zoom <= 0 {
+				zoom = 1
+			}
 			dips := func(r scene.Rect) platform.RectF {
 				return platform.RectF{X: float64(r.X / d), Y: float64(r.Y / d), W: float64(r.W / d), H: float64(r.H / d)}
 			}
-			place = &platform.CaretPlacement{Serial: k.serial, Frame: dips(k.rect), Clip: dips(clip),
+			place = &platform.CaretPlacement{Serial: k.serial, Frame: dips(k.rect), Clip: dips(clip), Radius: float64(k.radius * zoom),
 				Color: platform.Color{R: k.color.R, G: k.color.G, B: k.color.B, A: k.color.A},
 				Lit:   k.breath.Lit, Fade: k.breath.Fade, Dark: k.breath.Dark, Cycles: k.breath.Cycles}
 		}

@@ -17,7 +17,7 @@ func TestBreathingCaret(t *testing.T) {
 		Box().Style(style.Width(200), style.Height(100)).Children(func() {
 			el = Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *Painter, r Rect) {
 				if shown {
-					p.Caret(Rect{X: r.X + x, Y: r.Y + 20, W: 1, H: 20}, style.Hex("#000"), since, b)
+					p.Caret(Rect{X: r.X + x, Y: r.Y + 20, W: 1, H: 20}, style.Hex("#000"), 0.5, since, b)
 				}
 			})
 			Show(cover.Get, func() {
@@ -50,7 +50,7 @@ func TestBreathingCaret(t *testing.T) {
 	tt.Advance(caretOverlap)
 	check("breathing", false, true)
 	p := *tt.h.plat.caretPlaced
-	if p.Frame.X != 11 || p.Frame.Y != 20 || p.Frame.W != 1 || p.Frame.H != 20 || p.Clip != p.Frame {
+	if p.Frame.X != 11 || p.Frame.Y != 20 || p.Frame.W != 1 || p.Frame.H != 20 || p.Clip != p.Frame || p.Radius != 0.5 {
 		t.Errorf("placed at %+v", p)
 	}
 	frames := tt.Stats().Frames

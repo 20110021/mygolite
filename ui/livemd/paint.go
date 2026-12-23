@@ -66,7 +66,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		cx, cy, ch := ed.caretIn(i, lv)
 		// As high as the text, not as its line.
 		h := min(ch, lk.lineStyle(lv.info.heading).Size*1.3)
-		p.Caret(ui.Rect{X: x + cx, Y: y + cy + (ch-h)/2, W: max(1/p.Scale(), 1), H: h}, lk.Caret, ed.blinkSince, breath)
+		p.Caret(ui.Rect{X: x + cx, Y: y + cy + (ch-h)/2, W: max(1/p.Scale(), 1), H: h}, lk.Caret, 0, ed.blinkSince, breath)
 	}
 }
 

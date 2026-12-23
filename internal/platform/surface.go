@@ -158,6 +158,7 @@ type CaretPlacement struct {
 	Serial uint64
 	// Frame is the caret; Clip the part of it that shows.
 	Frame, Clip RectF
+	Radius      float64 // of its corners
 	Color       Color
 	// It shows for Lit, fades out over Fade, stays out for Dark and fades
 	// in over Fade, Cycles times, and then stays shown.

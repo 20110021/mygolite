@@ -54,6 +54,7 @@ func (s *surface) PlaceCaret(p *platform.CaretPlacement) {
 		}
 		msgSetRect(k.clip, sel("setFrame:"), NSRect{Origin: NSPoint{p.Clip.X, y}, Size: NSSize{p.Clip.W, p.Clip.H}})
 		msgSetRect(k.fill, sel("setFrame:"), NSRect{Origin: NSPoint{p.Frame.X - p.Clip.X, fy}, Size: NSSize{p.Frame.W, p.Frame.H}})
+		msgSetFloat(k.fill, sel("setCornerRadius:"), p.Radius)
 		send(k.fill, "setBackgroundColor:", uintptr(send(nsColor(p.Color), "CGColor")))
 		if k.serial != p.Serial {
 			k.serial = p.Serial
