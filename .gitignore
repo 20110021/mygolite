@@ -4,7 +4,3 @@
 # Test binaries of go test -c.
 /*.test
 .DS_Store
-
-# What Zig 0.16 fetches into the packages of native libraries.
-zig-pkg/
-.zig-cache/

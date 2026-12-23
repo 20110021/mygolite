@@ -1,7 +1,5 @@
 // Package download fetches the files that MyGo keeps in the user's cache:
-// the native libraries plugins name in their mygo-plugin.json, which the
-// CLI and unpackaged programs download into <cache>/mygo/natives/<sha256>/,
-// and the tools the CLI runs, as NSIS. Every download checks the file's
+// the tools the CLI runs, as NSIS. Every download checks the file's
 // SHA-256, tries again when the host fails in passing, and processes that
 // need one file at once (two apps, `go test` running packages side by
 // side) download it once, one after the other.

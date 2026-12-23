@@ -58,9 +58,6 @@ func writeBundle(c *Config, dir, bin string, icns []byte, car *assetCatalog, res
 	if err := copyResources(res, filepath.Join(contents, "Resources")); err != nil {
 		return "", err
 	}
-	if err := installNative(c, app); err != nil {
-		return "", err
-	}
 	if err := embedMacOSExtensions(c, contents); err != nil {
 		return "", err
 	}
@@ -311,10 +308,6 @@ func infoPlist(c *Config, executable, icon, iconName string) []byte {
 		}
 		d["CFBundleURLTypes"] = []any{map[string]any{"CFBundleURLName": c.Identifier, "CFBundleURLSchemes": schemes}}
 	}
-	if c.native != nil {
-		// the native modules' keys
-		maps.Copy(d, c.native.info)
-	}
 	// the app's own keys win
 	maps.Copy(d, c.MacOS.InfoPlist)
 	var b bytes.Buffer
@@ -421,12 +414,9 @@ func codesign(c *Config, path, identity string, production bool) error {
 	if err := signNestedCode(c, path, identity, production); err != nil {
 		return err
 	}
-	entitlements, err := nativeEntitlements(c, filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	if entitlements != "" && c.native != nil && len(c.native.entitlements) > 0 {
-		defer os.Remove(entitlements)
+	entitlements := ""
+	if c.MacOS.Entitlements != "" {
+		entitlements = c.path(c.MacOS.Entitlements)
 	}
 	calls, err := appCodesigning(path, identity, entitlements, production)
 	if err != nil {

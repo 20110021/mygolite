@@ -120,15 +120,6 @@ func Summarize(s string) Summary {
 	return Summary{len(s), n, n + extra, strings.Count(s, "\n")}
 }
 
-// CountRunes counts the runes of s, ASCII eight bytes at a time, as most
-// code and logs are.
-func CountRunes(s string) int {
-	if isASCII(s) {
-		return len(s)
-	}
-	return utf8.RuneCountInString(s)
-}
-
 func isASCII(s string) bool {
 	for len(s) >= 8 {
 		if binary.LittleEndian.Uint64([]byte(s))&0x8080808080808080 != 0 {
@@ -298,30 +289,6 @@ func ByteOfRune(n *Node, index int) int {
 		index--
 	}
 	return offset + len(n.text)
-}
-
-// ByteAfterRunes returns the byte count runes after byte from, which
-// starts a rune, or the end of the text: it reads on from from rather
-// than from the start of the chunk holding it, as ByteOfRune does, so a
-// walk through the text in order reads each byte once.
-func ByteAfterRunes(n *Node, from, count int) int {
-	end := Sum(n).Bytes
-	at := max(0, min(from, end))
-	if count <= 0 {
-		return at
-	}
-	Chunks(n, at, end, func(s string) bool {
-		for i := range s {
-			if count == 0 {
-				at += i
-				return false
-			}
-			count--
-		}
-		at += len(s)
-		return true
-	})
-	return at
 }
 
 // RuneOfUnit returns the rune holding UTF-16 unit index, or after it.

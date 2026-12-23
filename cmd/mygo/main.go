@@ -22,13 +22,10 @@ Commands:
 
 	init [dir]           create a new project (native UI in Go)
 	vet [dir]            run Go vet and check the native UI
-	migrate-ui [dir]     rewrite native UI of before 1.0 toward 1.0 (-write to apply)
-	generate             generate native modules and Go catalogs
+	generate             generate the Go accessors of the catalogs
 	i18n check [dir]     check the app's catalogs of messages
 	dev                  run a development build with live reload
 	build                build production apps (a .app and a .dmg on macOS)
-	native <command>     make, check, call and build native modules in Swift,
-	                     Kotlin, Rust or Zig, experimental (mygo native help)
 	keygen               create the key pair that signs updates
 	doctor               check that the development environment is ready
 	version              print the MyGo version
@@ -46,7 +43,7 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	// Ctrl+C leaves the line of a step in progress, not its spinner. mygo dev
 	// stops its app first.
-	if cmd == "build" || cmd == "native" || cmd == "generate" || cmd == "gen" || cmd == "init" {
+	if cmd == "build" || cmd == "generate" || cmd == "gen" || cmd == "init" {
 		go func() {
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
@@ -61,8 +58,6 @@ func main() {
 		err = runInit(args)
 	case "vet":
 		err = runVet(args)
-	case "migrate-ui":
-		err = runMigrateUI(args)
 	case "generate", "gen":
 		err = runGenerate(args)
 	case "dev":
@@ -71,8 +66,6 @@ func main() {
 		err = runI18n(args)
 	case "build":
 		err = runBuild(args)
-	case "native":
-		err = runNative(args)
 	case "doctor":
 		err = runDoctor(args)
 	case "keygen":

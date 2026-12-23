@@ -13,7 +13,7 @@ import (
 // What a widget made outside this package needs of the engine beyond
 // elements, styles and handlers: sizing its element's content itself,
 // taking what input methods type, the clipboard's formats, opening links,
-// and painting text of several colors. ui/richtext's editor is made of
+// and painting text of several colors. ui/livemd's editor is made of
 // these.
 
 // measureFunc sizes an element's content (Element.Measure).
@@ -60,7 +60,7 @@ type placesAlone interface{ placesAlone() bool }
 // TextClient is what an editor of its own, as a terminal's, gives its
 // element (Element.TextClient) for input methods to type into it: the
 // caret's paragraph alone. An editor whose input methods read, select
-// and compose across all of its text, as ui/richtext's, is a
+// and compose across all of its text, as ui/livemd's, is a
 // TextInputClient.
 type TextClient interface {
 	// InsertText puts s in place of the selection, or, with replace, of

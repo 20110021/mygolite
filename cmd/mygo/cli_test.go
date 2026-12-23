@@ -288,7 +288,7 @@ func TestProductionTags(t *testing.T) {
 	t.Setenv("GOFLAGS", "")
 	t.Setenv("MYGO_INSPECTOR", "")
 	tags := func(debug bool) string { return strings.Join(productionTags(debug), " ") }
-	if got := tags(false); got != "-tags mygo_nodownload,mygo_noinspector" {
+	if got := tags(false); got != "-tags mygo_noinspector" {
 		t.Errorf("a production build has %q", got)
 	}
 	if got := tags(true); got != "" {
@@ -296,18 +296,18 @@ func TestProductionTags(t *testing.T) {
 	}
 	// The tags of GOFLAGS stay: -tags would override them.
 	t.Setenv("GOFLAGS", "-mod=mod -tags=sqlite,fts5")
-	if got := tags(false); got != "-tags sqlite,fts5,mygo_nodownload,mygo_noinspector" {
+	if got := tags(false); got != "-tags sqlite,fts5,mygo_noinspector" {
 		t.Errorf("with GOFLAGS' tags, a production build has %q", got)
 	}
 	t.Setenv("MYGO_INSPECTOR", "1")
-	if got := tags(false); got != "-tags sqlite,fts5,mygo_nodownload" {
+	if got := tags(false); got != "-tags sqlite,fts5" {
 		t.Errorf("MYGO_INSPECTOR=1 leaves %q", got)
 	}
 	// An app with updates has their tag, in a debug build too.
 	if got := strings.Join(productionTags(true, updatesTag), " "); got != "-tags sqlite,fts5,mygo_updates" {
 		t.Errorf("a debug build with updates has %q", got)
 	}
-	if got := strings.Join(productionTags(false, updatesTag), " "); got != "-tags sqlite,fts5,mygo_updates,mygo_nodownload" {
+	if got := strings.Join(productionTags(false, updatesTag), " "); got != "-tags sqlite,fts5,mygo_updates" {
 		t.Errorf("a production build with updates has %q", got)
 	}
 }

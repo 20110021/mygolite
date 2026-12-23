@@ -12,7 +12,7 @@ func TestSummaryTextCounts(t *testing.T) {
 		for i := 0; i <= len(s); i++ {
 			p := s[:i]
 			want := Summary{len(p), utf8.RuneCountInString(p), len(utf16.Encode([]rune(p))), strings.Count(p, "\n")}
-			if got := Summarize(p); got != want || CountRunes(p) != want.Runes {
+			if got := Summarize(p); got != want {
 				t.Fatalf("prefix %d: got %+v, want %+v", i, got, want)
 			}
 		}

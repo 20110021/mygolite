@@ -206,7 +206,7 @@ func TestSignMacOSExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A library, as native modules put in Contents/Frameworks. Leave it
+	// A library in Contents/Frameworks. Leave it
 	// unsigned so signNestedCode signs it without the app's entitlements.
 	lib := filepath.Join(app, "Contents", "Frameworks", "libmodule.dylib")
 	if err := os.MkdirAll(filepath.Dir(lib), 0o755); err != nil {
@@ -242,5 +242,24 @@ func TestSignMacOSExtensions(t *testing.T) {
 	// the app's own signature must not give it any.
 	if out := entitlements(lib); strings.Contains(out, "allow-jit") {
 		t.Errorf("the library took the app's entitlements:\n%s", out)
+	}
+}
+
+func TestParsePlist(t *testing.T) {
+	m, err := parsePlist([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>NSSpeechRecognitionUsageDescription</key><string>Recognize speech.</string>
+	<key>com.apple.security.application-groups</key><array><string>group.a</string><string>group.b</string></array>
+	<key>Count</key><integer>3</integer>
+	<key>On</key><true/>
+</dict></plist>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups, _ := m["com.apple.security.application-groups"].([]any); len(groups) != 2 || groups[1] != "group.b" {
+		t.Errorf("the array holds %v", groups)
+	}
+	if m["NSSpeechRecognitionUsageDescription"] != "Recognize speech." || m["Count"] != 3.0 || m["On"] != true {
+		t.Errorf("the property list holds %v", m)
 	}
 }

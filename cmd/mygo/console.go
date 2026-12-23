@@ -390,13 +390,6 @@ func (t *task) done(msg string) {
 	}
 }
 
-// doneAs ends the step with msg alone, which tells how long it took.
-func (t *task) doneAs(msg string) {
-	if t != nil {
-		t.finish("  " + green(t.c.sym.ok) + " " + msg + "\n")
-	}
-}
-
 // fail ends the step as failed; its error comes after.
 func (t *task) fail() {
 	if t != nil {

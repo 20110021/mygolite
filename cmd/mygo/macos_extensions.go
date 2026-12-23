@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -44,6 +46,126 @@ func embedMacOSExtensions(c *Config, contents string) error {
 		}
 	}
 	return nil
+}
+
+// parsePlist reads an XML property list whose root is a dictionary, as
+// JSON would decode it: maps, slices, strings, float64 and bools.
+func parsePlist(data []byte) (map[string]any, error) {
+	d := xml.NewDecoder(bytes.NewReader(data))
+	var value func(start xml.StartElement) (any, error)
+	text := func() (string, error) {
+		var s strings.Builder
+		for {
+			tok, err := d.Token()
+			if err != nil {
+				return "", err
+			}
+			switch t := tok.(type) {
+			case xml.CharData:
+				s.Write(t)
+			case xml.EndElement:
+				return s.String(), nil
+			case xml.StartElement:
+				return "", fmt.Errorf("unexpected <%s>", t.Name.Local)
+			}
+		}
+	}
+	next := func() (xml.Token, error) {
+		for {
+			tok, err := d.Token()
+			if err != nil {
+				return nil, err
+			}
+			switch tok.(type) {
+			case xml.StartElement, xml.EndElement:
+				return tok, nil
+			}
+		}
+	}
+	value = func(start xml.StartElement) (any, error) {
+		switch start.Name.Local {
+		case "dict":
+			m := map[string]any{}
+			for {
+				tok, err := next()
+				if err != nil {
+					return nil, err
+				}
+				if _, ok := tok.(xml.EndElement); ok {
+					return m, nil
+				}
+				k := tok.(xml.StartElement)
+				if k.Name.Local != "key" {
+					return nil, fmt.Errorf("a dict holds <key>, not <%s>", k.Name.Local)
+				}
+				key, err := text()
+				if err != nil {
+					return nil, err
+				}
+				tok, err = next()
+				if err != nil {
+					return nil, err
+				}
+				v, ok := tok.(xml.StartElement)
+				if !ok {
+					return nil, fmt.Errorf("key %s has no value", key)
+				}
+				if m[key], err = value(v); err != nil {
+					return nil, err
+				}
+			}
+		case "array":
+			a := []any{}
+			for {
+				tok, err := next()
+				if err != nil {
+					return nil, err
+				}
+				if _, ok := tok.(xml.EndElement); ok {
+					return a, nil
+				}
+				v, err := value(tok.(xml.StartElement))
+				if err != nil {
+					return nil, err
+				}
+				a = append(a, v)
+			}
+		case "true", "false":
+			if _, err := text(); err != nil {
+				return nil, err
+			}
+			return start.Name.Local == "true", nil
+		case "integer", "real":
+			s, err := text()
+			if err != nil {
+				return nil, err
+			}
+			f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+			if err != nil {
+				return nil, fmt.Errorf("<%s>%s</%s>: %v", start.Name.Local, s, start.Name.Local, err)
+			}
+			return f, nil
+		case "string", "date", "data":
+			return text()
+		}
+		return nil, fmt.Errorf("unknown property list element <%s>", start.Name.Local)
+	}
+	for {
+		tok, err := next()
+		if err != nil {
+			return nil, fmt.Errorf("not a property list: %v", err)
+		}
+		if s, ok := tok.(xml.StartElement); ok && s.Name.Local != "plist" {
+			if s.Name.Local != "dict" {
+				return nil, fmt.Errorf("the property list holds a <%s>, not a <dict>", s.Name.Local)
+			}
+			v, err := value(s)
+			if err != nil {
+				return nil, err
+			}
+			return v.(map[string]any), nil
+		}
+	}
 }
 
 // readPlist reads a property list whose root is a dictionary: XML in Go,

@@ -462,7 +462,6 @@ func devHelp() string {
 // copy of.
 func devConfig(c *Config) *Config {
 	d := *c
-	d.deps = nil // a build of its own, which lists its packages anew
 	d.Name += " Dev"
 	d.Identifier += ".dev"
 	d.MacOS.Extensions = nil
@@ -523,17 +522,13 @@ func (s *devSession) buildAndLaunch(ctx context.Context, t *task, running [32]by
 		cleanup()
 		return nil, sum, err
 	}
-	if err := prepareNative(dc, runtime.GOOS, runtime.GOARCH, nativeDev); err != nil {
-		cleanup()
-		return nil, sum, err
-	}
 	err = goBuild(ctx, c, t, bin, nil, "-ldflags", strings.TrimSpace(packageFlags(dc)))
 	cleanup()
 	if err != nil {
 		return nil, sum, err
 	}
 
-	res, err := dc.appResources(runtime.GOOS, runtime.GOARCH)
+	res, err := dc.resources(runtime.GOOS, runtime.GOARCH, reservedNames(dc, runtime.GOOS)...)
 	if err != nil {
 		return nil, sum, err
 	}
@@ -551,9 +546,6 @@ func (s *devSession) buildAndLaunch(ctx context.Context, t *task, running [32]by
 		return nil, sum, err
 	}
 	if err := hashResources(h, res); err != nil {
-		return nil, sum, err
-	}
-	if err := hashNative(h, dc); err != nil {
 		return nil, sum, err
 	}
 	var icns []byte

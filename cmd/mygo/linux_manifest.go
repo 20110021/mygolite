@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,10 @@ import (
 	"slices"
 	"strings"
 )
+
+// pluginFile is what a Go package tells the CLI of what the apps that
+// import it need, next to its sources.
+const pluginFile = "mygo-plugin.json"
 
 // linuxManifest is what a package tells the CLI of the Linux packages the
 // apps that import it need, in its mygo-plugin.json, beside its sources:
@@ -87,6 +92,24 @@ func (c *Config) linuxManifests(goarch string) ([]linuxManifest, error) {
 		list = append(list, *m)
 	}
 	return list, nil
+}
+
+// packageDirs returns the directories of the packages, outside the
+// standard library, that the app for goos/goarch is built from.
+func (c *Config) packageDirs(goos, goarch string) ([]string, error) {
+	var out, stderr bytes.Buffer
+	cmd := goCommand(c.root, []string{"GOOS=" + goos, "GOARCH=" + goarch}, "list", "-e", "-deps", "-f", "{{if not .Standard}}{{.Dir}}{{end}}", c.Main)
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("go list: %v\n%s", err, strings.TrimSpace(stderr.String()))
+	}
+	return outputLines(out.String()), nil
+}
+
+// outputLines returns the lines of a command's output that aren't empty:
+// paths, which may have spaces.
+func outputLines(out string) []string {
+	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' })
 }
 
 // readLinuxManifest reads what a package tells the CLI of the Linux

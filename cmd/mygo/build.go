@@ -230,7 +230,7 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 	if err := os.Chmod(stage, 0o755); err != nil {
 		return nil, err
 	}
-	res, err := c.appResources(goos, goarch)
+	res, err := c.resources(goos, goarch, reservedNames(c, goos)...)
 	if err != nil {
 		return nil, err
 	}
@@ -278,10 +278,6 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 		return t.end(err, "Compiled "+goos+"/"+arch)
 	}
 
-	if err := prepareNative(c, goos, goarch, nativeRelease); err != nil {
-		return nil, err
-	}
-	defer func() { c.native = nil }()
 	name := c.executableName()
 	var artifacts []string
 	switch goos {
@@ -519,14 +515,9 @@ const inspectorTag = "mygo_noinspector"
 // production builds, as to look into one with DevToolsEnabled.
 func keepInspector() bool { return os.Getenv("MYGO_INSPECTOR") == "1" }
 
-// noDownloadTag leaves out of a build what downloads native libraries for
-// programs that are not packaged apps (package ffi's fetch.go), and HTTP
-// with it: packaged apps carry theirs.
-const noDownloadTag = "mygo_nodownload"
-
 // productionTags returns the -tags of a build: those GOFLAGS sets, which a
 // -tags flag would override, extra, and in a production build the
-// downloader's and the inspector's unless it keeps it.
+// inspector's unless it keeps it.
 func productionTags(debug bool, extra ...string) []string {
 	if debug && len(extra) == 0 {
 		return nil
@@ -538,11 +529,11 @@ func productionTags(debug bool, extra ...string) []string {
 		}
 	}
 	tags = append(tags, extra...)
-	if !debug {
-		tags = append(tags, noDownloadTag)
-		if !keepInspector() {
-			tags = append(tags, inspectorTag)
-		}
+	if !debug && !keepInspector() {
+		tags = append(tags, inspectorTag)
+	}
+	if len(tags) == 0 {
+		return nil
 	}
 	return []string{"-tags", strings.Join(tags, ",")}
 }

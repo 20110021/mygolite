@@ -499,7 +499,7 @@ func (ed *textEdit) editKey(k KeyEvent) bool {
 	case k.Key == KeyEnd && mods == Ctrl, mac && k.Key == KeyDown && mods == Super:
 		move(n)
 	case (k.Key == KeyUp || k.Key == KeyDown) && mods == word:
-		// By paragraphs, as the rich text editor (package richtext): up
+		// By paragraphs: up
 		// to the start of the caret's paragraph, or the one before's when
 		// it is there; down to its end, or the one after's, on macOS
 		// (AppKit's moveParagraphForwardAndModifySelection:), and to the

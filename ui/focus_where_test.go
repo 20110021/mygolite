@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/richtext"
+	"github.com/egoist/mygo/ui/livemd"
 )
 
 func TestFocusSelectsText(t *testing.T) {
@@ -51,11 +51,11 @@ func TestFocusSelectsTextKinds(t *testing.T) {
 		{"an unselectable container", func() ui.Element { return ui.Column().Focusable().Unselectable() }, false},
 		{"a focusable box", func() ui.Element { return ui.Column().Focusable() }, false},
 		{"a focusable text", func() ui.Element { return ui.Text("x").Focusable() }, false},
-		{"a rich text editor", func() ui.Element {
-			return richtext.Editor(richtext.NewDocument(richtext.NewText("x")))
+		{"a Markdown editor", func() ui.Element {
+			return livemd.Editor(livemd.NewDocument("x"))
 		}, false},
-		{"a read-only rich text editor", func() ui.Element {
-			return richtext.Editor(richtext.NewDocument(richtext.NewText("x")), richtext.EditorOptions{ReadOnly: true})
+		{"a read-only Markdown editor", func() ui.Element {
+			return livemd.Editor(livemd.NewDocument("x"), livemd.Options{ReadOnly: true})
 		}, true},
 		{"a read-only input", func() ui.Element {
 			var el ui.Element

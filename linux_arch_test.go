@@ -19,7 +19,6 @@ func TestLinuxLoong64BuildConstraints(t *testing.T) {
 		nil,
 		{"mygo_noinspector"},
 		{"mygo_nowebview"},
-		{"mygo_nodownload"},
 	}
 	for _, tags := range tagSets {
 		arm64Ctx := build.Default

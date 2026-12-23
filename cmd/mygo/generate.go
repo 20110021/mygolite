@@ -1,11 +1,7 @@
 package main
 
-import (
-	"runtime"
-)
-
 func runGenerate(args []string) error {
-	fs := newFlags("generate", "[dir]", "Generates native modules and Go catalog accessors.")
+	fs := newFlags("generate", "[dir]", "Generates the Go accessors of the app's catalogs.")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -13,16 +9,6 @@ func runGenerate(args []string) error {
 	if err != nil {
 		return err
 	}
-	modules, err := appNativeModules(c, runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return err
-	}
-	if len(modules) > 0 {
-		if err := generateNative(c); err != nil {
-			return err
-		}
-	}
-	// The accessors come first: the app's Go code calls them.
 	if err := generateI18n(c); err != nil {
 		return err
 	}

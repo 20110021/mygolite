@@ -105,7 +105,7 @@ const (
 	RoleViewMenu      MenuRole = "viewMenu"      // default View menu
 	RoleWindowMenu    MenuRole = "windowMenu"    // default Window menu
 	// The Format menu's roles format the selection of a rich text editor
-	// of native UI (ui/richtext), or of an editable web page.
+	// of native UI, or of an editable web page.
 	RoleBold          MenuRole = "bold"
 	RoleItalic        MenuRole = "italic"
 	RoleUnderline     MenuRole = "underline"
