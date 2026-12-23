@@ -119,6 +119,82 @@ func TestCaretShowsComposing(t *testing.T) {
 	}
 }
 
+// What is deleted fades as the caret goes over it.
+func TestDeletedFades(t *testing.T) {
+	const line = "他沿着海边走了很久很久"
+	start := func(at int) (*ui.Tester, *editor, func() []ghost) {
+		tt, ed := newTester(t, line+"\n\n另一段\n")
+		ed.setSel(at, at, 0)
+		settle(tt)
+		return tt, ed, func() []ghost {
+			if tr := ed.rows[ed.ids[0]].turn; tr != nil {
+				return tr.ghosts
+			}
+			return nil
+		}
+	}
+	for _, at := range []int{11, 6} { // at the end, and in the middle
+		tt, ed, ghosts := start(at)
+		tt.Key(0, ui.KeyBackspace)
+		g := ghosts()
+		if len(g) != 1 || g[0].start != at-1 || g[0].end != at || g[0].seen.x != 1 {
+			t.Fatalf("at %d: %+v", at, g)
+		}
+		tr := ed.rows[ed.ids[0]].turn
+		for range 6 {
+			q := g[0].after(ed.c.Now().Sub(tr.since), defaultSettle)
+			if x, want := q.x+q.edge.x, ed.slide.cx-ed.rows[ed.ids[0]].left+ed.slide.x.x; abs32(x-want) > 0.05 {
+				t.Errorf("at %d: it shows up to %v, the caret is at %v", at, x, want)
+			}
+			tt.Frame()
+		}
+		// The key held: those before go on fading.
+		tt.Key(0, ui.KeyBackspace)
+		if g = ghosts(); len(g) != 2 || g[0].seen.x >= 1 || g[0].seen.x <= 0 || g[1].seen.x != 1 {
+			t.Errorf("at %d, twice: %+v", at, g)
+		}
+		settle(tt)
+		if g = ghosts(); g != nil {
+			t.Errorf("at %d, at rest: %+v", at, g)
+		}
+	}
+	// Text that went to another line, or that other text took the place of,
+	// is not deleted.
+	for name, do := range map[string]func(tt *ui.Tester, ed *editor){
+		"Enter": func(tt *ui.Tester, _ *editor) { tt.Key(0, ui.KeyEnter) },
+		"typed": func(tt *ui.Tester, _ *editor) { tt.Type("天") },
+		"typed over": func(tt *ui.Tester, ed *editor) {
+			ed.setSel(4, 6, 0)
+			tt.Type("天")
+		},
+		"line": func(tt *ui.Tester, ed *editor) {
+			ed.setSel(12, 12, 0)
+			tt.Key(0, ui.KeyBackspace)
+		},
+	} {
+		tt, ed, ghosts := start(6)
+		do(tt, ed)
+		if g := ghosts(); g != nil {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+	// Deleted forwards, the text after closes over it.
+	tt, _, ghosts := start(5)
+	tt.Key(0, ui.KeyDelete)
+	if g := ghosts(); len(g) != 1 || g[0].start != 5 || g[0].edge.x <= 0 {
+		t.Errorf("Delete: %+v", g)
+	}
+	// A long selection goes at once.
+	long := strings.Repeat("字", maxTyped+8)
+	tt, ed := newTester(t, long+"\n")
+	ed.setSel(0, maxTyped+1, 0)
+	settle(tt)
+	tt.Key(0, ui.KeyBackspace)
+	if tr := ed.rows[ed.ids[0]].turn; tr != nil && tr.ghosts != nil {
+		t.Errorf("a long selection: %+v", tr.ghosts)
+	}
+}
+
 func TestMarksTurn(t *testing.T) {
 	tt, ed := newTester(t, "one **two** three\n")
 	settle(tt)

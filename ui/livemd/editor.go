@@ -127,7 +127,9 @@ type editor struct {
 	// gap is the line that files dragged over the editor would go before,
 	// or -1, and dropped the last one.
 	gap, dropped int
-	gliding      bool
+	// deleted says the last edit took text and put none in its place.
+	deleted bool
+	gliding bool
 	// pointing says a right-click is moving the caret, and whole that keys
 	// moved it: the picture of an image it goes to shows too. wholeY is
 	// where its row was once that was so.
@@ -457,6 +459,7 @@ func (ed *editor) sync() {
 		} else {
 			ed.moveIDs(old, c)
 		}
+		ed.deleted = ok && c.newEnd == c.start && c.oldEnd > c.start
 		if ed.compose != "" && ed.caret > ed.text.Len() {
 			ed.dropCompose()
 		}

@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -253,6 +254,8 @@ type turn struct {
 	parts []part
 	// lead says the marks of its lead come or go too.
 	lead bool
+	// ghosts are the runes deleted that still show, the last deleted last.
+	ghosts []ghost
 	// in is how far from its place the last marker of its lead was, as
 	// the text beside it.
 	in spring
@@ -279,7 +282,7 @@ const maxTurn = 4000
 // newTurn returns the way from old, the line as it was laid out, to lv, or
 // nil if no mark came or went, or the two are too unlike.
 func (ed *editor) newTurn(old, lv *lineView) *turn {
-	tr := ed.textTurn(old, lv)
+	tr := ed.fadeDeleted(ed.textTurn(old, lv), old, lv)
 	if old.t != nil && old.key.lead != lv.key.lead && old.key.gen == lv.key.gen && old.info.lead() > 0 && lv.info.lead() > 0 {
 		if tr == nil {
 			tr = &turn{from: old}
@@ -302,13 +305,7 @@ func (ed *editor) newTurn(old, lv *lineView) *turn {
 
 // textTurn is newTurn for the text, without its lead's marks.
 func (ed *editor) textTurn(old, lv *lineView) *turn {
-	if old.t == nil || old.key.width != lv.key.width || old.key.gen != lv.key.gen ||
-		old.info.heading != lv.info.heading || old.info.code != lv.info.code || old.info.table != lv.info.table || old.above != lv.above || old.info.runes > maxTurn || lv.info.runes > maxTurn {
-		return nil
-	}
-	_, ok1 := textOf(old.t)
-	_, ok2 := textOf(lv.t)
-	if !ok1 || !ok2 {
+	if !alike(old, lv) {
 		return nil
 	}
 	if old.key.compose != "" || lv.key.compose != "" {
@@ -377,6 +374,133 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 		return ed.typedTurn(old, lv)
 	}
 	return tr
+}
+
+// alike reports whether what moves can go from old, a line as it was laid
+// out, to lv.
+func alike(old, lv *lineView) bool {
+	if old.t == nil || old.key.width != lv.key.width || old.key.gen != lv.key.gen ||
+		old.info.heading != lv.info.heading || old.info.code != lv.info.code || old.info.table != lv.info.table || old.above != lv.above || old.info.runes > maxTurn || lv.info.runes > maxTurn {
+		return false
+	}
+	_, ok1 := textOf(old.t)
+	_, ok2 := textOf(lv.t)
+	return ok1 && ok2
+}
+
+// ghost is runes deleted, which fade as what closes over them does: the
+// caret, or the text after them.
+type ghost struct {
+	l          *text.Layout
+	runs       []run
+	r0         int // l's first display rune, in the line it was in
+	start, end int
+	lx, ly     float32 // where l was in the line
+	left, y, h float32 // where they were, and how high their visual line is
+	// dx is how far from their place they were, and seen how much of their
+	// color they have.
+	dx, seen spring
+	// x is where the text closes, and edge how far from there it is. They
+	// show before it.
+	x    float32
+	edge spring
+}
+
+func (g ghost) after(d, settle time.Duration) ghost {
+	g.dx, g.seen, g.edge = g.dx.after(d, settle), g.seen.after(d, settle), g.edge.after(d, settle)
+	return g
+}
+
+// maxGhosts is how many deletions fade at once: more follow each other too
+// fast to tell.
+const maxGhosts = 16
+
+// fadeDeleted adds to tr, the way from old to lv or nil, what was deleted
+// from old: a few runes of a visual line, which nothing took the place of.
+// What was deleted before goes on fading.
+func (ed *editor) fadeDeleted(tr *turn, old, lv *lineView) *turn {
+	if ed.motion().HardText || !alike(old, lv) || tr != nil && len(tr.out) > 0 {
+		return tr
+	}
+	a, _ := textOf(old.t)
+	b, _ := textOf(lv.t)
+	pre, suf := common(a, b)
+	n0, n1 := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
+	if n1 > pre+suf {
+		return tr // something came
+	}
+	settle, was := ed.motion().Settle, part{}
+	var ghosts []ghost
+	if t := old.turn; t != nil {
+		into := time.Duration(0)
+		if !t.since.IsZero() {
+			into = max(ed.c.Now().Sub(t.since), 0)
+		}
+		was = t.part(pre).after(into, settle)
+		for _, g := range t.ghosts {
+			if g = g.after(into, settle); g.seen.x > 0.02 {
+				ghosts = append(ghosts, g)
+			}
+		}
+	}
+	if end := n0 - suf; end > pre {
+		g, ok := ed.newGhost(tr, old, lv, pre, end, suf > 0, was, ghosts)
+		if !ok {
+			return tr
+		}
+		if n := len(ghosts); n > 0 && ghosts[n-1].y != g.y {
+			ghosts = nil
+		}
+		ghosts = append(ghosts, g)
+	}
+	if len(ghosts) == 0 {
+		return tr
+	}
+	if tr == nil {
+		tr = &turn{from: old}
+	}
+	tr.ghosts = ghosts[max(0, len(ghosts)-maxGhosts):]
+	return tr
+}
+
+// newGhost returns display runes start to end of old, deleted, with text
+// after them or not, and false where they go at once: many, on more than a
+// visual line, or gone to another line rather than deleted.
+func (ed *editor) newGhost(tr *turn, old, lv *lineView, start, end int, more bool, was part, before []ghost) (ghost, bool) {
+	composed := old.key.compose != "" && lv.key.compose != ""
+	if end-start > maxTyped || !ed.deleted && !composed {
+		return ghost{}, false
+	}
+	after := caretBefore
+	if !more {
+		after = func(i int) text.CaretPosition { return text.CaretPosition{Index: i, Affinity: text.Upstream} }
+	}
+	x0, y0, h := old.t.caretAt(caretBefore(start))
+	x1, y1, _ := old.t.caretAt(after(end))
+	x, y, _ := lv.t.caretAt(after(start))
+	if y0 != y1 || y != y0 || x1 <= x0 {
+		return ghost{}, false
+	}
+	g := ghost{runs: old.runs, start: start, end: end, left: x0, y: y0, h: h, dx: was.dx, seen: spring{1 - was.gap.x, -was.gap.v}, x: x}
+	old.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
+		if r0 <= start && end <= r0+utf8.RuneCountInString(l.Params.Text) {
+			g.l, g.lx, g.ly, g.r0 = l, lx, ly, r0
+		}
+	})
+	if g.l == nil {
+		return ghost{}, false
+	}
+	switch n := len(before); {
+	case more && tr != nil:
+		g.edge = tr.part(start).dx // as the text after them
+	case !more:
+		g.edge = was.dx
+		if n > 0 && abs32(before[n-1].x-x1) < 1 {
+			g.edge = before[n-1].edge // as the caret, on its way
+		}
+		g.edge.x += x1 - x
+	}
+	return g, true
 }
 
 // typedTurn is newTurn for an edit, or a step of an input method's

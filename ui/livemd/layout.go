@@ -197,12 +197,15 @@ func (lv *lineView) displayLen() int {
 }
 
 // runAt returns how display rune i paints.
-func (lv *lineView) runAt(i int) *run {
-	k := sort.Search(len(lv.runs), func(k int) bool { return lv.runs[k].end > i })
-	if k >= len(lv.runs) {
+func (lv *lineView) runAt(i int) *run { return runAt(lv.runs, i) }
+
+// runAt returns the run display rune i is in, or nil.
+func runAt(runs []run, i int) *run {
+	k := sort.Search(len(runs), func(k int) bool { return runs[k].end > i })
+	if k >= len(runs) {
 		return nil
 	}
-	return &lv.runs[k]
+	return &runs[k]
 }
 
 // view returns the view of line p of the text shown, laid out at width.

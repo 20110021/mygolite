@@ -1,6 +1,9 @@
 package livemd
 
 import (
+	"math"
+	"slices"
+
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -127,6 +130,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		ed.drawLead(p, hung, marks, in, x, y)
 	}
 	if tr != nil {
+		ed.drawGhosts(p, tr, x, y)
 		ed.drawTurn(p, lv, tr, parts, togo, x, y, colorAt)
 	} else {
 		lv.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
@@ -225,6 +229,30 @@ func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, 
 			return at.dx.x, col
 		})
 	})
+}
+
+// drawGhosts draws what was deleted, as far as nothing closed over it.
+func (ed *editor) drawGhosts(p *ui.Painter, tr *turn, x, y float32) {
+	settle, d := ed.motion().Settle, p.Now().Sub(tr.since)
+	edge := float32(math.MaxFloat32)
+	for _, g := range slices.Backward(tr.ghosts) {
+		g = g.after(d, settle)
+		edge = min(edge, g.x+g.edge.x)
+		a := max(0, min(g.seen.x, 1))
+		left := g.left + g.dx.x - g.h/4 // room for what leans out of its place
+		if a == 0 || edge <= left {
+			continue
+		}
+		p.Clip(ui.Rect{X: x + left, Y: y + g.y, W: edge - left, H: g.h}, 0, func() {
+			p.TextMoved(g.l, x+g.lx, y+g.ly, func(c int) (float32, style.Color) {
+				i := g.r0 + c
+				if i < g.start || i >= g.end {
+					return 0, style.Color{}
+				}
+				return g.dx.x, ed.colorOf(runAt(g.runs, i)).Alpha(a)
+			})
+		})
+	}
 }
 
 // seek returns the first of n pieces that ends after i, end giving where
