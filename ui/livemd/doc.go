@@ -9,7 +9,7 @@
 //	doc := livemd.NewDocument(src)
 //	livemd.Editor(doc, livemd.Options{MaxWidth: 680}).Style(s.Grow(1))
 //
-// Each line of the source is a row of a virtual list, as in ui/richtext,
-// from which the layout, the pointer, the keys and the input methods of
-// this package are adapted.
+// Each line of the source is a row of a virtual list. The layout, the
+// pointer, the keys and the input methods are adapted from MyGo's
+// ui/richtext, which this fork no longer has.
 package livemd
