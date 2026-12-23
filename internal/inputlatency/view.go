@@ -57,6 +57,8 @@ func content() {
 		ui.Column().Style(padded).Children(func() {
 			ui.TextArea(text).Label("Text").Style(area).Focus()
 		})
+	case "md-type", "md-scroll":
+		livemdContent()
 	case "scroll":
 		ui.List(rows, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 			ui.Row().Style(heights[i%3]).Children(func() {

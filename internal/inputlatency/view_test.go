@@ -12,7 +12,7 @@ import (
 func TestModes(t *testing.T) {
 	boxes = 30
 	inkStrokes = 3000
-	for _, m := range []string{"type", "scroll", "drag", "anim", "heavy", "ink"} {
+	for _, m := range []string{"type", "scroll", "drag", "anim", "heavy", "ink", "md-type", "md-scroll"} {
 		mode = m
 		tt := ui.NewTester(view, 800, 600)
 		switch m {
@@ -21,6 +21,17 @@ func TestModes(t *testing.T) {
 			tt.Type("x")
 			if after := tt.Stats(); after.Made-before.Made != 0 || !tt.Focused("Text") {
 				t.Errorf("type: a key made %d nodes, focused %v", after.Made-before.Made, tt.Focused("Text"))
+			}
+		case "md-type":
+			before := mdDoc.Text()
+			tt.Type("x")
+			if len(mdDoc.Text()) != len(before)+1 {
+				t.Error("md-type: a key does not reach the editor")
+			}
+		case "md-scroll":
+			tt.Scroll(ui.Point{X: 400, Y: 300}, 0, 400)
+			if tt.Stats().Made == 0 {
+				t.Error("md-scroll: nothing scrolled into view")
 			}
 		case "scroll":
 			tt.Scroll(ui.Point{X: 400, Y: 300}, 0, 400)

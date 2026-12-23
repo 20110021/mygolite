@@ -14,7 +14,8 @@
 // 3,000 dry ones (ink, -strokes): the stroke being drawn repaints alone
 // on each event, and the dry strokes show from canvases of 512² that a
 // finished stroke draws anew only where it touches them, as #3770 lays
-// out for ink apps. Events come
+// out for ink apps, or typing in and scrolling a livemd editor of a
+// million runes (md-type, md-scroll). Events come
 // from another goroutine through the main run loop, as the window
 // server's do, at any time within the display's refresh, and go through
 // the window as AppKit's (sendEvent:, scrollWheel:); an event is taken to
@@ -55,7 +56,7 @@ import (
 )
 
 func main() {
-	modes := flag.String("mode", "type,scroll,drag,anim", "what the runs do: type, scroll, drag, anim, heavy, ink, separated by commas")
+	modes := flag.String("mode", "type,scroll,drag,anim", "what the runs do: type, scroll, drag, anim, heavy, ink, md-type, md-scroll, separated by commas")
 	runs := flag.Int("runs", 6, "how many runs of each mode")
 	events := flag.Int("events", 300, "events measured in a run, after warmup (refreshes for anim and heavy)")
 	warmup := flag.Int("warmup", 30, "events not measured at the start of a run (refreshes for anim and heavy)")

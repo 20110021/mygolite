@@ -228,7 +228,7 @@ var (
 func measure(m string, events, warmup, x, y, n, strokes int, glass bool) error {
 	boxes, inkStrokes, onGlass = n, strokes, glass
 	switch m {
-	case "type", "scroll", "drag", "anim", "heavy", "ink":
+	case "type", "scroll", "drag", "anim", "heavy", "ink", "md-type", "md-scroll":
 	default:
 		return fmt.Errorf("unknown mode %q", m)
 	}
@@ -353,12 +353,12 @@ func run(events, warmup int) error {
 		return n <= warmup+events
 	}
 	switch mode {
-	case "type":
+	case "type", "md-type":
 		for next() {
 			inject(sendKey)
 			time.Sleep(between(60, 140))
 		}
-	case "scroll":
+	case "scroll", "md-scroll":
 		for n < warmup+events {
 			mygo.RunOnMain(func() { sendScroll(1, -2) })
 			for range 60 {
