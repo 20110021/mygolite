@@ -355,6 +355,8 @@ type engine struct {
 	// to and from its texts (selectableBox).
 	scopesHooked bool
 	blink        caretBlink
+	// caret is the caret Painter.Caret drew last (breathcaret.go).
+	caret *caretLayer
 
 	// layers are the roots above the view, the last on top (layer.go);
 	// restack says one opened or closed since the last frame.
@@ -1178,6 +1180,7 @@ func (e *engine) frame(now time.Time) {
 		return
 	}
 	e.fstats.lap(phasePaint)
+	e.placeCaret(e.prev)
 	if e.needsFrame() {
 		// What the frame itself started moving, as an element that moved
 		// in the layout.

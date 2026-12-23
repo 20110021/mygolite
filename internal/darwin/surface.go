@@ -225,6 +225,7 @@ type surface struct {
 	// and above the web views; glassShown is their order, bottom to top.
 	glass      map[uint64]id
 	glassShown []id
+	caret      caretLayer
 }
 
 func (w *window) createSurface(content NSRect) {
@@ -357,6 +358,7 @@ func (s *surface) destroy() {
 		release(v)
 	}
 	s.glass = nil
+	s.PlaceCaret(nil)
 	send(s.view, "removeTrackingArea:", uintptr(s.tracking))
 	release(s.tracking)
 	delete(s.w.b.bySurface, s.view)

@@ -3,6 +3,7 @@ package platform
 import (
 	"image"
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/transfer"
 )
@@ -147,6 +148,30 @@ type GlassPlacement struct {
 	Style int
 	// Tint colors the glass, nil for none.
 	Tint *Color
+}
+
+// CaretPlacement is a text caret the system draws over a surface
+// (CaretSurface), in DIPs from its top left.
+type CaretPlacement struct {
+	// Serial tells one rest of the caret from the next: its fading starts
+	// anew with a new one.
+	Serial uint64
+	// Frame is the caret; Clip the part of it that shows.
+	Frame, Clip RectF
+	Color       Color
+	// It shows for Lit, fades out over Fade, stays out for Dark and fades
+	// in over Fade, Cycles times, and then stays shown.
+	Lit, Fade, Dark time.Duration
+	Cycles          int
+}
+
+// CaretSurface is a Surface over which the system draws a text caret and
+// fades it out and in, without frames of the surface (macOS's).
+type CaretSurface interface {
+	// CaretSupported reports whether the system does.
+	CaretSupported() bool
+	// PlaceCaret shows the caret at p, or none for nil.
+	PlaceCaret(p *CaretPlacement)
 }
 
 // ViewSurface is a Surface that shows views of the platform's own under

@@ -578,7 +578,7 @@ func (p *Painter) copyMoved(n *node, prevBase [3]int32, dx, dy float32) bool {
 	ops := p.prev.Ops[op0 : op0+n.opN]
 	for i := range ops {
 		op := &ops[i]
-		if op.Transform.Set || op.Kind == scene.OpEffect || op.Kind == scene.OpHole {
+		if op.Transform.Set || op.Kind == scene.OpEffect || op.Kind == scene.OpHole || op.Caret {
 			return false
 		}
 	}

@@ -174,6 +174,9 @@ type Op struct {
 	// Pixelated samples an OpImage's nearest pixel, as pixel art draws,
 	// where it would interpolate between pixels.
 	Pixelated bool
+	// Caret marks the OpFill of the window's text caret, for package ui to
+	// find in the frame; renderers draw it as any other.
+	Caret bool
 	// Opacity multiplies the op's colors; 0 means 1.
 	Opacity float32
 }

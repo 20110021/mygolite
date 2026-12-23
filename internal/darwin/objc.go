@@ -42,6 +42,7 @@ var (
 	msgFloat           func(obj id, sel objc.SEL) float64
 	msgFloat32         func(obj id, sel objc.SEL) float32
 	msgSetFloat        func(obj id, sel objc.SEL, v float64)
+	msgSetFloat32      func(obj id, sel objc.SEL, v float32)
 	msgSize            func(obj id, sel objc.SEL) NSSize
 	msgSetSize         func(obj id, sel objc.SEL, s NSSize)
 	msgSuperSetSize    func(sup uintptr, sel objc.SEL, s NSSize)
@@ -149,6 +150,7 @@ func load() {
 		purego.RegisterFunc(&msgFloat, msgSendAddr)
 		purego.RegisterFunc(&msgFloat32, msgSendAddr)
 		purego.RegisterFunc(&msgSetFloat, msgSendAddr)
+		purego.RegisterFunc(&msgSetFloat32, msgSendAddr)
 		purego.RegisterFunc(&msgSize, msgSendAddr)
 		purego.RegisterFunc(&msgSetSize, msgSendAddr)
 		purego.RegisterFunc(&msgSuperSetSize, msgSendSuperAddr)

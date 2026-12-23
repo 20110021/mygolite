@@ -301,7 +301,8 @@ func TestOutsetEdges(t *testing.T) {
 
 func TestDifferSameOpAndGlyphFields(t *testing.T) {
 	// Guard against adding fields to Op or Glyph without updating Differ.same / sameGlyph.
-	if got := reflect.TypeFor[Op]().NumField(); got != 26 {
+	// Caret is not compared: it changes nothing drawn.
+	if got := reflect.TypeFor[Op]().NumField(); got != 27 {
 		t.Fatalf("Op has %d fields, update Differ.same", got)
 	}
 	if got := reflect.TypeFor[Glyph]().NumField(); got != 15 {

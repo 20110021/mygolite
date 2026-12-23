@@ -31,6 +31,8 @@ type testPlatform struct {
 	glass          bool
 	material       bool
 	glassPlaced    []platform.GlassPlacement
+	breathes       bool
+	caretPlaced    *platform.CaretPlacement
 	// hidden and region are what SetWindowHidden and SetRegion set.
 	hidden bool
 	region i18n.Region
@@ -87,6 +89,10 @@ func (h *testHost) cancelDataDrag() {
 
 func (h *testHost) setDropFormats(f []transfer.Format) { h.plat.formats = slices.Clone(f) }
 func (h *testHost) nativeGlass() bool                  { return h.plat.glass }
+func (h *testHost) breathesCaret() bool                { return h.plat.breathes }
+func (h *testHost) placeCaret(p *platform.CaretPlacement) {
+	h.plat.caretPlaced = p
+}
 func (h *testHost) placeGlass(places []platform.GlassPlacement) {
 	h.plat.glassPlaced = slices.Clone(places)
 }
