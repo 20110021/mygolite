@@ -77,14 +77,17 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		}
 	}
 	if hung != nil {
-		marks := float32(0)
+		marks, in := float32(0), float32(0)
 		if lv.key.lead {
 			marks = 1
 		}
 		if tr != nil && tr.lead {
 			marks = abs32(marks - max(0, min(togo, 1)))
 		}
-		ed.drawLead(p, hung, marks, x, y)
+		if tr != nil {
+			in = tr.in.after(p.Now().Sub(tr.since), ed.motion().Settle).x
+		}
+		ed.drawLead(p, hung, marks, in, x, y)
 	}
 	if tr != nil {
 		ed.drawTurn(p, lv, tr, parts, togo, x, y)

@@ -159,54 +159,20 @@ func (ed *editor) leave(info *lineInfo, p int) (lead string, num, from int) {
 // renumber makes room for number num after the item that starts at byte at
 // of the source, in the step of undo of the edit that comes next: the
 // items after it, as long as their numbers go on from its, each take the
-// next. An item of many lines whose marker would grow keeps its own, as
-// those lines would leave it.
+// next.
 func (ed *editor) renumber(at, num int) {
 	if num == 0 {
 		return
 	}
 	md := ed.doc.parsed()
-	i := sort.Search(md.Len(), func(i int) bool { return md.Block(i).Start >= at })
-	for i < md.Len() && md.Block(i).Start == at && md.Block(i).Kind != parser.Item {
-		i++
-	}
-	if i >= md.Len() || md.Block(i).Start != at {
+	i := itemAt(md, at)
+	if i == 0 {
 		return
 	}
-	src := md.Source()
-	list := md.Block(i).Parent
-	var b strings.Builder
-	start, end := -1, 0
-	for i = md.Block(i).Next; i < md.Len() && md.Block(i).Parent == list; i = md.Block(i).Next {
-		it := md.Block(i)
-		digits := markerLen(src[it.Start:]) - 1
-		if digits <= 0 || it.Number != num || num >= 999999999 {
-			break
-		}
-		num++
-		s := strconv.Itoa(num)
-		if len(s) > digits && strings.Contains(strings.TrimRight(src[it.Start:max(it.End, it.Start)], " \t\r\n"), "\n") {
-			break
-		}
-		if start < 0 {
-			start = it.Start
-		} else {
-			b.WriteString(src[end:it.Start])
-		}
-		b.WriteString(s)
-		end = it.Start + digits
+	if edits := ed.shiftNumbers(md, nil, md.Block(i).Next, md.Block(i).Parent, num, 1); len(edits) > 0 {
+		ed.apply(edits, false)
+		ed.doc.join = true
 	}
-	if start < 0 {
-		return
-	}
-	d := ed.doc
-	d.lock()
-	anchor, caret := d.anchor, d.caret
-	d.replace(ed.text.runeAtByte(start), ed.text.runeAtByte(end), b.String(), false)
-	d.anchor, d.caret = anchor, caret
-	d.join = true
-	d.unlock()
-	ed.sync()
 }
 
 // unmark is what Backspace does at the start of a line's text, after its

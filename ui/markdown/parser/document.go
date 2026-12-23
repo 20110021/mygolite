@@ -57,6 +57,11 @@ const (
 	// opens with a thematic break and has another further down is no
 	// front matter.
 	ExtFrontmatter
+	// ExtOpenItems takes a list's marker followed by a space, and nothing
+	// more, for an item under a paragraph too, where CommonMark reads it as
+	// the paragraph's text, or a heading's underline: for an editor, in
+	// which the item's text is yet to come. It is not in Default.
+	ExtOpenItems
 
 	// GFM is GitHub Flavored Markdown, as its spec has it.
 	GFM = ExtTables | ExtTaskLists | ExtStrikethrough | ExtAutolinks | ExtTagFilter

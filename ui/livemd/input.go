@@ -562,10 +562,16 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		}
 		return true
 	case ui.KeyTab:
-		if m != 0 || shift {
+		if m != 0 {
 			return false
 		}
 		ed.commitCompose()
+		if ed.indent(shift) {
+			return true
+		}
+		if shift {
+			return false
+		}
 		ed.insert("\t")
 		return true
 	}

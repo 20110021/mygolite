@@ -91,7 +91,7 @@ func TestEnterAndBackspaceInLists(t *testing.T) {
 		{"9) a|", enter, "9) a\n10) |"},
 		{"1. a|\n2. b\n3. c", enter, "1. a\n2. |\n3. b\n4. c"},
 		{"1. a|\n2. b\n5. c", enter, "1. a\n2. |\n3. b\n5. c"},
-		{"8. a|\n9. b\n   b", enter, "8. a\n9. |\n9. b\n   b"},
+		{"8. a|\n9. b\n   b", enter, "8. a\n9. |\n10. b\n    b"},
 		{"- [x] a|", enter, "- [x] a\n- [ ] |"},
 		{"> a|", enter, "> a\n> |"},
 		{"> - a|", enter, "> - a\n> - |"},
@@ -270,7 +270,7 @@ func TestComposeInLead(t *testing.T) {
 func TestLeadRandom(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	parts := []string{"- ", "* ", "> ", ">", "1. ", "9. ", "  ", "    ", "\t", "\n", "\n", "\n\n", "字", "a b", "[ ] ", "```\n", "# ", "**x**", "---\n", "[^1]: ", "\r"}
-	keys := []ui.Key{ui.KeyEnter, ui.KeyEnter, ui.KeyBackspace, ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd}
+	keys := []ui.Key{ui.KeyEnter, ui.KeyEnter, ui.KeyTab, ui.KeyTab, ui.KeyBackspace, ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd}
 	for range 150 {
 		var b strings.Builder
 		for range 2 + rng.IntN(20) {
@@ -283,7 +283,14 @@ func TestLeadRandom(t *testing.T) {
 		for range 12 {
 			key := keys[rng.IntN(len(keys))]
 			before := withCaret(ed)
-			tt.Key(0, key)
+			mods := ui.Modifiers(0)
+			if key == ui.KeyTab && rng.IntN(2) == 0 {
+				mods = ui.Shift
+			}
+			tt.Key(mods, key)
+			if err := tt.Focus("Markdown"); err != nil {
+				t.Fatal(err)
+			}
 			if rng.IntN(3) == 0 {
 				ed.insert(parts[rng.IntN(len(parts))])
 			}

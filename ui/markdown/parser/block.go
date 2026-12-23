@@ -1515,7 +1515,7 @@ func (p *blockParser) openNewBlocks(container *int, allMatched bool) {
 			*container = p.addChild(cont, HTMLBlock, p.lineStart+p.firstNonspace)
 			d.blocks[*container].parse.htmlType = int8(n)
 
-		case !indented && contKind == Paragraph && (c == '=' || c == '-') && func() bool { n = scanSetextLine(p.ln, p.firstNonspace); return n > 0 }():
+		case !indented && contKind == Paragraph && (c == '=' || c == '-') && !p.openItem(p.firstNonspace+1) && func() bool { n = scanSetextLine(p.ln, p.firstNonspace); return n > 0 }():
 			if p.resolveDefinitionsOpen(cont) {
 				b := &d.blocks[cont]
 				b.Kind = Heading
@@ -1591,6 +1591,18 @@ func (p *blockParser) resolveDefinitionsOpen(i int) bool {
 	return p.resolveDefinitions(i)
 }
 
+// openItem reports whether an item whose marker ends at pos of the line is
+// one without text, which ExtOpenItems has under a paragraph.
+func (p *blockParser) openItem(pos int) bool {
+	if p.ext&ExtOpenItems == 0 || !isSpaceOrTab(p.peek(pos)) {
+		return false
+	}
+	for isSpaceOrTab(p.peek(pos)) {
+		pos++
+	}
+	return isLineEnd(p.peek(pos))
+}
+
 // listItemStart opens a list item, and its list unless the container is
 // a list it continues.
 func (p *blockParser) listItemStart(container *int) bool {
@@ -1613,7 +1625,7 @@ func (p *blockParser) listItemStart(container *int) bool {
 			for isSpaceOrTab(p.peek(i)) {
 				i++
 			}
-			if isLineEnd(p.peek(i)) {
+			if isLineEnd(p.peek(i)) && !p.openItem(pos) {
 				return false
 			}
 		}
@@ -1641,7 +1653,7 @@ func (p *blockParser) listItemStart(container *int) bool {
 			for isSpaceOrTab(p.peek(i)) {
 				i++
 			}
-			if isLineEnd(p.peek(i)) {
+			if isLineEnd(p.peek(i)) && !p.openItem(pos) {
 				return false
 			}
 		}

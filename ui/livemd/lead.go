@@ -426,10 +426,13 @@ func (ed *editor) drawBars(p *ui.Painter, t *hungText, r ui.Rect, x float32) {
 const quoteBar = 2
 
 // drawLead paints the marks of a lead at (x, y), shown of them, from 0 to
-// 1, as the source has them.
-func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, x, y float32) {
+// 1, as the source has them, and the last of them in from its place.
+func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, in, x, y float32) {
 	lk := &ed.look
-	for _, c := range t.cols {
+	for i, c := range t.cols {
+		if i == len(t.cols)-1 && !c.quote {
+			x += in
+		}
 		if c.l == nil {
 			continue
 		}

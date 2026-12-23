@@ -272,11 +272,15 @@ func composeChanges(a, b change) change {
 	}
 }
 
+// extensions are what the editor reads of Markdown: an item is one from its
+// marker on, before its text is typed.
+const extensions = parser.Default | parser.ExtFrontmatter | parser.ExtOpenItems
+
 // parsed returns the text parsed, only what changed since the last time
 // parsed anew.
 func (d *Document) parsed() *parser.Document {
 	if d.md == nil {
-		d.md = parser.New(parser.Default | parser.ExtFrontmatter)
+		d.md = parser.New(extensions)
 		d.md.Recycle()
 		d.md.Set(d.text.String())
 	} else if d.mdVersion != d.version {

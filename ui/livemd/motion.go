@@ -193,6 +193,9 @@ type turn struct {
 	parts []part
 	// lead says the marks of its lead come or go too.
 	lead bool
+	// in is how far from its place the last marker of its lead was, as
+	// the text beside it.
+	in spring
 	// since is when the first frame showed it.
 	since time.Time
 }
@@ -223,6 +226,17 @@ func (ed *editor) newTurn(old, lv *lineView) *turn {
 		}
 		tr.lead = true
 	}
+	a, ok1 := old.t.(*hungText)
+	b, ok2 := lv.t.(*hungText)
+	if tr == nil || !ok1 || !ok2 {
+		return tr
+	}
+	if was := old.turn; was != nil && !was.since.IsZero() {
+		if tr.in = was.in.after(max(ed.c.Now().Sub(was.since), 0), ed.motion().Settle); tr.in.rests() {
+			tr.in = spring{}
+		}
+	}
+	tr.in.x += a.x - b.x
 	return tr
 }
 
