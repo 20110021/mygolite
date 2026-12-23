@@ -69,7 +69,7 @@ func TestReadLine(t *testing.T) {
 		{"    **a**", "    **a**"},
 		{"- **a**\n- # b", "- <s>a</s>\n- h"[:len("- <s>a</s>\n")] + "h:- b"},
 		{"> *a*\n> # b", "> <e>a</e>\nh:> b"},
-		{"| **a** | b |\n|---|---|\n| `c` | d |", "| <s>a</s> | b |\n|---|---|\n| <c>c</c> | d |"},
+		{"| **a** | b |\n|---|---|\n| `c` | d |", "| **a** | b |\n|---|---|\n| `c` | d |"}, // its cells have the styles
 		{"[**a**](u) ~~*b*~~", "[<s>a</s>](u) ~~<e>b</e>~~"},
 		{"---\ntitle: **x**\n---\n\n*a*", "---\ntitle: **x**\n---\n\n<e>a</e>"},
 		{"a\rb\n**c**\r\nd", "ab\n<s>c</s>\nd"},

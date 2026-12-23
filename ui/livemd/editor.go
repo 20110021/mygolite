@@ -122,6 +122,8 @@ type editor struct {
 	glideLoop  *ui.FrameLoop
 	cover      cover
 	pics       pictures
+	// grids are the tables', by the lines they start on.
+	grids map[uint64]*tableGrid
 	// gap is the line that files dragged over the editor would go before,
 	// or -1, and dropped the last one.
 	gap, dropped int
@@ -653,6 +655,9 @@ func (ed *editor) hitShown(p ui.Point) (int, int, text.Affinity, bool) {
 		if lv := ed.rows[ed.ids[j]]; lv != nil && lv.t != nil && lv.info.code == codeBody && lv.el.Valid() {
 			i, best, box = j, lv, lv.el.LayoutBounds()
 		}
+	}
+	if best.key.grid != nil && !best.key.source {
+		return i, best.gridHit(p.X-box.X-best.left, p.Y-box.Y-best.above), text.Downstream, true
 	}
 	if best.key.pic != nil && p.Y-box.Y-best.above >= best.textH*best.opened() {
 		return i, best.displayLen(), text.Upstream, true // on its picture

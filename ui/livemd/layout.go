@@ -77,8 +77,11 @@ type lineView struct {
 	// textH is how high its text is, below the room under it, and
 	// open how far the text's height is from its place (picture.go).
 	textH, below float32
-	open         spring
-	shown        paintKey
+	// cells are those of a table's line, gridH high.
+	cells []cellText
+	gridH float32
+	open  spring
+	shown paintKey
 	// turn is its way here from the layout before, or nil at rest.
 	turn *turn
 }
@@ -105,10 +108,12 @@ type layKey struct {
 	indent    Indent
 	space     float32 // above the first line, clear of what covers it
 	// folds says the line's text is there only while source says so: that
-	// of an image, whose picture is pic, of generation picGen, or a fence.
+	// of an image, whose picture is pic, of generation picGen, a fence, or a
+	// table.
 	pic    *picture
 	picGen uint32
 	folds  bool
+	grid   *tableGrid // of a table, which its source folds to
 	source bool
 }
 
@@ -249,6 +254,12 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	if k.info.code.fence() {
 		k.folds, k.source = true, k.info.block.touches(ed.revealAt)
 	}
+	if k.info.table != noTable {
+		source := k.info.block.touches(ed.revealAt)
+		if k.grid = ed.gridOf(k.info, width, source); k.grid != nil {
+			k.folds, k.source = true, source
+		}
+	}
 	if ed.compose != "" && ed.caretPara() == p {
 		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
 		var asked bool
@@ -273,8 +284,11 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if info.heading > 0 && !k.first {
 		lv.above = lk.size * lk.Headings[info.heading-1].Top
 	}
-	if info.code == codeOpening {
+	switch {
+	case info.code == codeOpening:
 		lv.above = lk.size * (codePadY + codeGap)
+	case info.table == tableHeader:
+		lv.above = lk.size * codeGap
 	}
 	lv.above += k.space
 	w := max(width-2*lv.left-1, 1)
@@ -388,9 +402,13 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		_, _, h = ed.ts.Metrics(ts)
 	}
 	lv.below = 0
-	if info.code == codeClosing {
+	switch {
+	case info.code == codeClosing:
 		lv.below = lk.size * (codePadY + codeGap)
+	case info.last:
+		lv.below = lk.size * codeGap
 	}
+	ed.layRow(lv)
 	if k.pic != nil {
 		_, ph := ed.pictureSize(k.pic, ed.column(width))
 		lv.below = ph + 2*ed.pictureGap()

@@ -74,14 +74,18 @@ type lineInfo struct {
 	// address.
 	image bool
 	dest  string
-	// code is what the line is to a code block, and block where that is.
+	// code is what the line is to a code block, table to a table, whose
+	// cells it has, and block where that is; last says it is its last line.
 	code  codeLine
+	table tableLine
+	last  bool
+	cells []tableCell
 	block span
 }
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -89,6 +93,10 @@ func (l *lineInfo) same(o *lineInfo) bool {
 func readLine(md *parser.Document, text string, start int) *lineInfo {
 	r := lineReader{md: md, end: start + len(text), lineInfo: &lineInfo{text: text, start: start}}
 	r.readLevels()
+	if r.readTable() {
+		r.runes = r.lastEnd()
+		return r.lineInfo
+	}
 	// The last block that starts at or before the line is the deepest one
 	// that may hold its start; those after it start within the line.
 	i := sort.Search(md.Len(), func(i int) bool { return md.Block(i).Start > start }) - 1

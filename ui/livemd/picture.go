@@ -370,14 +370,15 @@ func (lv *lineView) opened() float32 {
 // setHeight takes the line's height from that of its text.
 func (lv *lineView) setHeight(text float32) {
 	lv.textH = text
-	lv.h = lv.above + text*lv.opened() + lv.below
+	open := lv.opened()
+	lv.h = lv.above + text*open + lv.gridH*(1-open) + lv.below
 }
 
 // turnSource has the source of a line go from how much of it showed to
 // what is to.
 func (ed *editor) turnSource(old, lv *lineView) {
 	lv.open = spring{}
-	if old.t == nil || !old.key.folds || !lv.key.folds || old.info.code != lv.info.code || ed.still {
+	if old.t == nil || !old.key.folds || !lv.key.folds || old.info.code != lv.info.code || old.info.table != lv.info.table || ed.still {
 		return
 	}
 	lv.open = old.open

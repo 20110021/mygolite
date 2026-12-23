@@ -35,6 +35,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if lv.key.pic != nil {
 		ed.drawPicture(p, lv, k.pic, r)
 	}
+	if lv.key.grid != nil && open < 1 {
+		ed.drawGrid(p, i, lv, k, r, 1-open)
+	}
 	if open == 0 {
 		return
 	}
