@@ -1544,7 +1544,7 @@ func (p *blockParser) openNewBlocks(container *int, allMatched bool) {
 
 		case (!indented || contKind == List) && p.indent < 4 && depth < maxDepth && p.listItemStart(container):
 
-		case indented && !maybeLazy && !p.blank:
+		case indented && !maybeLazy && !p.blank && p.ext&ExtNoIndentedCode == 0:
 			p.advanceOffset(codeIndent, true)
 			*container = p.addChild(cont, CodeBlock, p.lineStart+p.offset)
 

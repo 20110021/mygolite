@@ -97,6 +97,7 @@ type layKey struct {
 	width     float32
 	gen       uint32
 	first     bool
+	indent    Indent
 }
 
 // paintKey is what a row painted of the selection and the caret.
@@ -215,7 +216,7 @@ func (ed *editor) read(lv *lineView, p int) {
 // keyOf returns what line p's layout at width is to be made of.
 func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	ed.read(lv, p)
-	k := layKey{info: lv.info, revealed: revealed{-1, -1, -1}, width: width, gen: ed.lookGen, first: p == 0}
+	k := layKey{info: lv.info, revealed: revealed{-1, -1, -1}, width: width, gen: ed.lookGen, first: p == 0, indent: ed.doc.indent}
 	if ed.revealAt >= 0 {
 		k.revealed, k.lead = lv.info.reveal(ed.revealAt), lv.info.inLead(ed.revealAt)
 	}
@@ -294,7 +295,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	}
 
 	ts := lk.lineStyle(info.heading)
-	params := text.Params{Text: b.String(), Style: ts, Width: w, KeepSpaces: true}
+	params := text.Params{Text: b.String(), Style: ed.tabbed(ts, b.String()), Width: w, KeepSpaces: true, Indent: ed.firstIndent(info)}
 	if hung != nil && hung.n > 0 {
 		params.Text = params.Text[runeOffset(params.Text, hung.n):]
 		end -= hung.n
@@ -318,7 +319,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 			ed.catchUpIn(catchUpWait)
 		}
 	} else {
-		if pl, ok := body.(plainText); ok && pl.l.Params.Text == params.Text && pl.l.Params.Spans == params.Spans && pl.l.Params.Style == params.Style {
+		if pl, ok := body.(plainText); ok && pl.l.Params.Text == params.Text && pl.l.Params.Spans == params.Spans && pl.l.Params.Style == params.Style && pl.l.Params.Indent == params.Indent {
 			body = plainText{ed.ts.LayoutFrom(pl.l, params)} // only its lines break again
 		} else {
 			body = plainText{ed.ts.Layout(params)}

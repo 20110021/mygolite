@@ -45,6 +45,9 @@ func (ed *editor) press(ev ui.PointerEvent) {
 	ed.dragUnit = min(max(ev.Clicks, 1), 3)
 	switch ed.dragUnit {
 	case 1:
+		if ev.Mods&ui.Shift == 0 {
+			i = ed.pastIndent(ed.text.paraAt(i), i)
+		}
 		ed.moveTo(i, aff, ev.Mods&ui.Shift != 0)
 	case 2:
 		a, z := ed.wordAt(i)
@@ -235,8 +238,8 @@ func (ed *editor) lineEdges() (int, int) {
 	ps := ed.text.paraStart(i)
 	lv := ed.view(i, ed.layWidth())
 	s, e, _, _ := lv.t.line(text.CaretPosition{Index: lv.display(ed.caret - ps), Affinity: ed.affinity})
-	if n := lv.display(lv.info.lead()); s == 0 && lv.display(ed.caret-ps) > n {
-		s = n // and then before the marks
+	if n := lv.display(max(lv.info.lead(), ed.typedRunes(lv.info))); s == 0 && lv.display(ed.caret-ps) > n {
+		s = n // and then before the marks, or the indentation
 	}
 	s, e = lv.undisplay(s), lv.undisplay(e)
 	n := ed.text.paraLen(i)
@@ -312,6 +315,9 @@ func (ed *editor) vertical(lines int, extend bool) {
 		}
 	}
 	at := ed.text.paraStart(i) + lv.undisplay(pos.Index)
+	if !extend {
+		at = ed.pastIndent(i, at)
+	}
 	desired := ed.desiredX
 	ed.moveTo(at, pos.Affinity, extend)
 	ed.desiredX, ed.hasDesired = desired, true
@@ -406,9 +412,17 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			ed.moveTo(z, text.Downstream, false)
 		case left:
 			i, aff := ed.visual(-1)
+			if p := ed.text.paraAt(i); !shift && i < ed.pastIndent(p, i) {
+				// To the line before, over what indents this one.
+				i, aff = max(ed.text.paraStart(p)-1, 0), text.Downstream
+				i = ed.pastIndent(ed.text.paraAt(i), i)
+			}
 			ed.moveTo(i, aff, shift)
 		default:
 			i, aff := ed.visual(1)
+			if !shift {
+				i = ed.pastIndent(ed.text.paraAt(i), i)
+			}
 			ed.moveTo(i, aff, shift)
 		}
 		return true
@@ -527,7 +541,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			ed.deleteRange(ed.prevWord(ed.caret), ed.caret, false)
 		case m != 0:
 			return false
-		case ed.unmark():
+		case ed.unmark() || ed.unindent():
 		case ed.caret > ps && text.IsCombiningMark(ed.runeAt(ed.caret-1)):
 			ed.deleteRange(ed.caret-1, ed.caret, true)
 		case ed.caret > 0:
@@ -545,6 +559,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			ed.deleteRange(ed.caret, ed.nextWord(ed.caret), false)
 		case m != 0:
 			return false
+		case ed.joinNext():
 		case ed.caret < n:
 			to, _ := ed.visualFrom(ed.caret, 1)
 			ed.deleteRange(ed.caret, max(to, ed.caret+1), false)
@@ -566,7 +581,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			return false
 		}
 		ed.commitCompose()
-		if ed.indent(shift) {
+		if ed.indent(shift) || ed.indentParagraphs(shift) {
 			return true
 		}
 		if shift {

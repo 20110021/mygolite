@@ -31,6 +31,8 @@ type Document struct {
 	// an input method's commit joins the deletion of the selection its
 	// composition replaced.
 	join bool
+	// indent is how its paragraphs start.
+	indent Indent
 	// log is what changed since the versions the editor and the parser
 	// last saw.
 	log []change
@@ -272,15 +274,11 @@ func composeChanges(a, b change) change {
 	}
 }
 
-// extensions are what the editor reads of Markdown: an item is one from its
-// marker on, before its text is typed.
-const extensions = parser.Default | parser.ExtFrontmatter | parser.ExtOpenItems
-
 // parsed returns the text parsed, only what changed since the last time
 // parsed anew.
 func (d *Document) parsed() *parser.Document {
 	if d.md == nil {
-		d.md = parser.New(extensions)
+		d.md = parser.New(d.extensions())
 		d.md.Recycle()
 		d.md.Set(d.text.String())
 	} else if d.mdVersion != d.version {

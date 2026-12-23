@@ -38,3 +38,18 @@ func TestOpenItems(t *testing.T) {
 		}
 	}
 }
+
+func TestNoIndentedCode(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		want Kind
+	}{
+		{"\ta **b**", Paragraph}, {"a\n\n    b", Paragraph}, {"- a\n\n      b", Paragraph}, {"```\n\ta\n```", CodeBlock},
+	} {
+		d := New(Default | ExtNoIndentedCode)
+		d.Set(c.src)
+		if got := d.Block(d.Len() - 1).Kind; got != c.want {
+			t.Errorf("%q ends with a %v, want a %v", c.src, got, c.want)
+		}
+	}
+}

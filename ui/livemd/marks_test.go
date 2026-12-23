@@ -12,7 +12,7 @@ import (
 // is strong, emphasized and code between <s>, <e> and <c>.
 func render(src string) string {
 	t := newSource(src)
-	md := parser.New(extensions)
+	md := parser.New(new(Document).extensions())
 	md.Set(src)
 	var lines []string
 	for p := range t.ParagraphCount() {
@@ -99,7 +99,7 @@ func TestReadLineRandom(t *testing.T) {
 			a := rng.IntN(d.Len() + 1)
 			d.Replace(a, a+rng.IntN(d.Len()-a+1)/2, gen(rng.IntN(5)))
 			src := d.text.String()
-			whole := parser.New(extensions)
+			whole := parser.New(d.extensions())
 			whole.Set(src)
 			for p := range d.text.ParagraphCount() {
 				s, at := d.text.line(p)

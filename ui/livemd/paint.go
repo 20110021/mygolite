@@ -102,7 +102,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		})
 	}
 	if ed.text.Len() == 0 && ed.compose == "" && ed.opts.Placeholder != "" {
-		pl := ed.ts.Layout(text.Params{Text: ed.opts.Placeholder, Style: lk.lineStyle(0), Width: max(r.W-2*lv.left, 1)})
+		pl := ed.ts.Layout(text.Params{Text: ed.opts.Placeholder, Style: lk.lineStyle(0), Width: max(r.W-2*lv.left, 1), Indent: ed.firstIndent(lv.info)})
 		p.Text(pl, x, y, lk.Muted)
 	}
 	// What an input method composes, underlined.

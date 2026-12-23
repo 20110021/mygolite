@@ -66,11 +66,15 @@ type lineInfo struct {
 	// outermost, and start the byte of the source it starts at.
 	levels []level
 	start  int
+	// body says it is a line of the document's text, or an empty one
+	// between them, and indent is how many runes indent it.
+	body   bool
+	indent int
 }
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -102,6 +106,7 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 	}
 	r.put(r.end, 0, content, 0)
 	r.runes = r.lastEnd()
+	r.readParagraph()
 	return r.lineInfo
 }
 

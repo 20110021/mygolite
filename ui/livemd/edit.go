@@ -40,6 +40,9 @@ func (ed *editor) insert(s string) {
 		return
 	}
 	s = normalizeNewlines(s)
+	if ed.unindented(s) {
+		return
+	}
 	a, z := ed.selection()
 	ed.replace(a, z, s, a == z && utf8.RuneCountInString(s) == 1 && s != "\n")
 }

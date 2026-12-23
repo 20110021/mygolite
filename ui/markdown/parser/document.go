@@ -62,6 +62,10 @@ const (
 	// the paragraph's text, or a heading's underline: for an editor, in
 	// which the item's text is yet to come. It is not in Default.
 	ExtOpenItems
+	// ExtNoIndentedCode takes lines that a tab or four spaces indent for
+	// paragraphs, where CommonMark has code: only a fence makes that. It
+	// is not in Default.
+	ExtNoIndentedCode
 
 	// GFM is GitHub Flavored Markdown, as its spec has it.
 	GFM = ExtTables | ExtTaskLists | ExtStrikethrough | ExtAutolinks | ExtTagFilter

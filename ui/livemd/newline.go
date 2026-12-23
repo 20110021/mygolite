@@ -80,6 +80,9 @@ func (ed *editor) newline() {
 	md := ed.doc.parsed()
 	info := readLine(md, s, at)
 	n := info.lead()
+	if ed.newParagraph(info, p) {
+		return
+	}
 	if len(info.levels) == 0 || a-ps < n {
 		ed.insert("\n")
 		return
