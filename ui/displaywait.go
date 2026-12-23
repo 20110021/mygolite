@@ -40,6 +40,9 @@ type displayWait struct {
 	// refresh paces the frames drawn in memory on a surface that shows
 	// them at once (platform.RefreshSurface); nil until one is.
 	refresh *refreshWaiter
+	// pace holds frames back (framepace.go), and holds counts them.
+	pace  framePace
+	holds int
 }
 
 // refreshWaiter holds the frames drawn in memory on a surface that shows
@@ -163,7 +166,7 @@ func (h *windowHost) waitDisplay(at time.Time) bool {
 		d.wake = func() { h.conn.Post(d.ready) }
 	}
 	if w.Ready(d.wake) {
-		return false
+		return h.holdPaced(w, d, at)
 	}
 	d.waiting, d.on, d.at = true, w, at
 	return true

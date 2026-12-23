@@ -478,6 +478,7 @@ type Renderer struct {
 	holeClips        []int
 	pre              presenter
 	pending          pendingFrame
+	shown            shownTimes
 	// post runs a function on the main thread (SetPost), fetched has the
 	// presenter's thread draw pending through it, and wake is what Ready
 	// was given while a frame was pending.
@@ -2040,6 +2041,7 @@ func (r *Renderer) render(s *scene.Scene) error {
 		send(cb, "waitUntilScheduled")
 		send(drawable, "present")
 	} else {
+		r.shown.presenting(drawable)
 		send(cb, "presentDrawable:", drawable)
 		send(cb, "commit")
 		// The next frame's drawable, while this one is shown.
@@ -2416,6 +2418,7 @@ func (r *Renderer) renderOffscreen(s *scene.Scene) (pix []byte, err error) {
 func (r *Renderer) Release() {
 	pool(r.dropPending)
 	r.pre.stop()
+	r.shown.release()
 	r.b.Release()
 	if r.trimTimer != 0 {
 		purego.SyscallN(cfRunLoopTimerInvalidate, r.trimTimer)

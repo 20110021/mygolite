@@ -258,6 +258,7 @@ func (r *Renderer) finishPending(prefetch bool) error {
 		release(&p.cb)
 		return err
 	}
+	r.shown.presenting(drawable)
 	send(p.cb, "presentDrawable:", drawable)
 	send(p.cb, "commit")
 	if prefetch {
