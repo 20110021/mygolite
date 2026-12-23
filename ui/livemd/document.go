@@ -42,6 +42,10 @@ type Document struct {
 	mdVersion uint64
 	mdText    source
 
+	// counted is what Count last counted.
+	countedOf countKey
+	counted   Count
+
 	sig   *reactive.Signal[uint64]
 	at    docState
 	depth int
