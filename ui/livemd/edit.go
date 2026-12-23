@@ -111,6 +111,9 @@ func (ed *editor) editCommand(name string) bool {
 	case "delete":
 		ed.deleteRange(a, z, false)
 	case "paste", "pasteAndMatchStyle":
+		if ed.pasteImages() {
+			break
+		}
 		if s := ed.c.Clipboard().Text(); s != "" {
 			ed.replace(a, z, normalizeNewlines(s), false)
 		}

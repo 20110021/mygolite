@@ -25,6 +25,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	lv.shown = k
 	lk := &ed.look
 	x, y := r.X+lv.left, r.Y+lv.above
+	if ed.gap >= 0 {
+		defer ed.drawGap(p, i, lv, r)
+	}
 	open := lv.opened()
 	if lv.key.pic != nil {
 		ed.drawPicture(p, lv, k.pic, r)

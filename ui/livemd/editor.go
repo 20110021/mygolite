@@ -60,6 +60,9 @@ type Options struct {
 	// why it could not be read; nil shows the error's own words.
 	ImageDirFunc   func() string
 	ImageErrorFunc func(error) string
+	// OnImages, if set, takes the images the user pastes, or drops between
+	// two lines.
+	OnImages func(Images)
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.
 	OnChange func()
@@ -119,11 +122,14 @@ type editor struct {
 	glideLoop  *ui.FrameLoop
 	cover      cover
 	pics       pictures
-	gliding    bool
-	glideNew   bool    // no frame of it yet
-	glideV     float32 // how fast it goes
-	still      bool    // the desktop asks for less motion
-	glideFrom  time.Time
+	// gap is the line that files dragged over the editor would go before,
+	// or -1, and dropped the last one.
+	gap, dropped int
+	gliding      bool
+	glideNew     bool    // no frame of it yet
+	glideV       float32 // how fast it goes
+	still        bool    // the desktop asks for less motion
+	glideFrom    time.Time
 	// revealHeld keeps the caret where the list holds it rather than
 	// revealing it, after an edit that set the selection.
 	revealHeld bool
@@ -192,7 +198,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		panic("livemd: Editor requires a non-nil Document")
 	}
 	c := ui.Current()
-	ed := &editor{doc: doc, c: c, ts: c.TextSystem(), views: map[uint64]*lineView{}, rows: map[uint64]*lineView{}, revealAt: -1}
+	ed := &editor{doc: doc, c: c, ts: c.TextSystem(), views: map[uint64]*lineView{}, rows: map[uint64]*lineView{}, revealAt: -1, gap: -1, dropped: -1}
 	if len(options) > 0 {
 		ed.opts = options[0]
 	}
@@ -241,6 +247,9 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		ed.restartBlink()
 		ed.refresh()
 	})
+	if ed.opts.OnImages != nil && !ed.opts.ReadOnly {
+		ed.takeImages(el)
+	}
 	el.ContextMenu(ed.menu)
 	el.OnMenuPress(ed.menuPress)
 	if madeEditor != nil {
