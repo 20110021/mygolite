@@ -25,6 +25,13 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	lv.shown = k
 	lk := &ed.look
 	x, y := r.X+lv.left, r.Y+lv.above
+	open := lv.opened()
+	if lv.key.pic != nil {
+		ed.drawPicture(p, lv, k.pic, r)
+		if open == 0 {
+			return
+		}
+	}
 	// How far the line is on its way from its last layout, if it is.
 	tr, togo := lv.turn, float32(0)
 	var parts []part
@@ -75,6 +82,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	}
 	// colorAt returns the color of display rune i, of run rn or nil.
 	colorAt := func(i int, rn *run) style.Color {
+		if open < 1 {
+			return ed.colorOf(rn).Alpha(open)
+		}
 		if i >= current.start && i < current.end {
 			return lk.MatchText
 		}
@@ -159,6 +169,7 @@ func (ed *editor) paintKeyOf(i int, lv *lineView) paintKey {
 		k.nl = z > pe && i < ed.text.ParagraphCount()-1
 		// Without the focus the selection shows in gray.
 		k.dim = !ed.focused
+		k.pic = lv.key.pic != nil && a <= ps && z >= pe
 	}
 	if ed.focused && !ed.opts.ReadOnly && a == z && ed.caret >= ps && ed.caret <= pe && ed.blinkOn && (ed.active == nil || ed.active.Peek()) {
 		k.caret = ed.caret - ps

@@ -50,6 +50,16 @@ type Options struct {
 	// text goes down as far as shows the match under it, and back once
 	// nothing covers it.
 	CoverFunc func() (w, h float32)
+	// ImageDirFunc, if set, shows the images that have a line of their own
+	// as pictures, and returns the directory their addresses start from,
+	// or "" for none, where only full paths are found. It is asked again
+	// whenever what it reads changes. Images are of the formats the app
+	// has package image decode, and never come from the network.
+	// ImageErrorFunc returns what shows in place of one that does not
+	// load: fs.ErrNotExist for one that is not there, ErrRemoteImage, or
+	// why it could not be read; nil shows the error's own words.
+	ImageDirFunc   func() string
+	ImageErrorFunc func(error) string
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.
 	OnChange func()
@@ -108,6 +118,7 @@ type editor struct {
 	slide      slide
 	glideLoop  *ui.FrameLoop
 	cover      cover
+	pics       pictures
 	gliding    bool
 	glideNew   bool    // no frame of it yet
 	glideV     float32 // how fast it goes
@@ -192,6 +203,9 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		ed.lineChars, ed.opts.MaxWidth = ui.Untrack(f), 0
 	}
 	ui.Untrack(ed.setLook) // and again as lines are measured
+	if f := ed.opts.ImageDirFunc; f != nil {
+		ed.pics.dir = ui.Untrack(f)
+	}
 	doc.lock()
 	doc.unlock()
 	ed.text, ed.version, ed.selVersion = doc.text, doc.version, doc.selVersion
@@ -232,7 +246,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if madeEditor != nil {
 		madeEditor(ed)
 	}
-	ed.glideLoop, ed.cover.loop = ui.OnFrame(ed.glideStep), ui.OnFrame(ed.coverStep)
+	ed.glideLoop, ed.cover.loop, ed.pics.loop = ui.OnFrame(ed.glideStep), ui.OnFrame(ed.coverStep), ui.OnFrame(ed.openStep)
 	// The editor follows its document.
 	ui.Effect(func() {
 		doc.track()
@@ -250,8 +264,14 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if f := ed.opts.CoverFunc; f != nil {
 		ui.Watch(func() [2]float32 { w, h := f(); return [2]float32{w, h} }, func(c, _ [2]float32) { ed.setCover(c[0], c[1]) })
 	}
+	if f := ed.opts.ImageDirFunc; f != nil {
+		ui.Watch(f, func(dir, _ string) { ed.setPictureDir(dir) })
+	}
 	// The caret shows while the window is drawn active.
-	ui.Watch(ed.active.Get, func(bool, bool) {
+	ui.Watch(ed.active.Get, func(active, _ bool) {
+		if active {
+			ed.checkPictures()
+		}
 		ed.restartBlink()
 		ed.refresh()
 	})
@@ -259,6 +279,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		ed.stopBlink()
 		ed.stopDrag()
 		ed.stopCatchUp()
+		ed.pics.gone = true
 	})
 	return el
 }
@@ -613,6 +634,9 @@ func (ed *editor) hitShown(p ui.Point) (int, int, text.Affinity, bool) {
 	}
 	if best.t == nil {
 		ed.view(i, box.W)
+	}
+	if best.key.pic != nil && p.Y-box.Y-best.above >= best.textH*best.opened() {
+		return i, best.displayLen(), text.Upstream, true // on its picture
 	}
 	y := min(max(p.Y-box.Y-best.above, 0), max(best.h-best.above-1, 0))
 	pos := best.t.positionAt(p.X-box.X-best.left, y)

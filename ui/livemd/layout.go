@@ -74,7 +74,11 @@ type lineView struct {
 	hidden []hiddenRunes
 	// The line is h high, its text's box at (left, above).
 	above, left, h float32
-	shown          paintKey
+	// textH is how high its text is, picH the room its picture takes, and
+	// open how far the text's height is from its place (picture.go).
+	textH, picH float32
+	open        spring
+	shown       paintKey
 	// turn is its way here from the layout before, or nil at rest.
 	turn *turn
 }
@@ -100,6 +104,11 @@ type layKey struct {
 	first     bool
 	indent    Indent
 	space     float32 // above the first line, clear of what covers it
+	// pic is the picture of a line that is an image, picGen its
+	// generation, and source says the line's source shows over it.
+	pic    *picture
+	picGen uint32
+	source bool
 }
 
 // paintKey is what a row painted of the selection and the caret.
@@ -107,6 +116,7 @@ type paintKey struct {
 	selA, selB int
 	caret      int
 	nl, dim    bool
+	pic        bool // the line's picture is selected
 	// found is the generation of the search that shows, from 1.
 	found uint64
 }
@@ -198,6 +208,9 @@ func (ed *editor) view(p int, width float32) *lineView {
 		ed.views[id] = lv
 	}
 	ed.layout(lv, p, width)
+	if lv.key.pic != nil {
+		ed.want(lv.key.pic)
+	}
 	return lv
 }
 
@@ -226,6 +239,11 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	}
 	if ed.revealAt >= 0 {
 		k.revealed, k.lead = lv.info.reveal(ed.revealAt), lv.info.inLead(ed.revealAt)
+	}
+	if k.info.image && ed.opts.ImageDirFunc != nil {
+		k.pic = ed.picture(k.info.dest)
+		k.picGen = k.pic.gen
+		k.source = ed.revealAt >= k.info.start && ed.revealAt <= k.info.start+len(k.info.text)
 	}
 	if ed.compose != "" && ed.caretPara() == p {
 		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
@@ -347,7 +365,13 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if h <= 0 {
 		_, _, h = ed.ts.Metrics(ts)
 	}
-	lv.h = lv.above + h
+	lv.picH = 0
+	if k.pic != nil {
+		_, ph := ed.pictureSize(k.pic, ed.column(width))
+		lv.picH = ph + 2*ed.pictureGap()
+	}
+	ed.turnSource(&old, lv)
+	lv.setHeight(h)
 	lv.turn = ed.newTurn(&old, lv)
 }
 
@@ -379,7 +403,7 @@ func (ed *editor) grew(lv *lineView, ct *chunkText) {
 	if chunksOf(lv.t) != ct {
 		return
 	}
-	lv.h = lv.above + ct.h
+	lv.setHeight(ct.h)
 	if ed.inPass {
 		// Rows are being laid out or painted: with the next frame.
 		ed.c.After(0, func() {

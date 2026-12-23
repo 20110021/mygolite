@@ -275,7 +275,11 @@ func (ed *editor) matchHidden() (int, bool) {
 	line, start := ed.text.line(p)
 	in := a - ed.text.paraStart(p)
 	from := 0
-	for _, g := range readLine(ed.doc.parsed(), line, start).segments {
+	info := readLine(ed.doc.parsed(), line, start)
+	if info.image && ed.opts.ImageDirFunc != nil {
+		return ed.text.byteOf(a), true
+	}
+	for _, g := range info.segments {
 		if g.hides(revealed{-1, -1, -1}) && from < in+s.size && g.end > in {
 			return ed.text.byteOf(a), true
 		}

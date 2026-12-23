@@ -70,11 +70,15 @@ type lineInfo struct {
 	// between them, and indent is how many runes indent it.
 	body   bool
 	indent int
+	// image says an image is all there is on the line, and dest is its
+	// address.
+	image bool
+	dest  string
 }
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.image == o.image && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -101,13 +105,30 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 		case parser.Heading:
 			r.readHeading(i, b)
 		case parser.Paragraph, parser.TableCell:
-			r.readInlines(md.Inlines(i), 0, -1)
+			in := md.Inlines(i)
+			r.readInlines(in, 0, -1)
+			if b.Kind == parser.Paragraph && len(r.levels) == 0 {
+				r.readImage(in)
+			}
 		}
 	}
 	r.put(r.end, 0, content, 0)
 	r.runes = r.lastEnd()
 	r.readParagraph()
 	return r.lineInfo
+}
+
+// readImage finds the image that is all there is on the line but spaces,
+// among the inlines of its paragraph.
+func (r *lineReader) readImage(in []parser.Inline) {
+	for i := 0; i < len(in) && in[i].Start < r.end; i = in[i].Next {
+		if x := &in[i]; x.Kind == parser.Image && x.Start >= r.start && x.End <= r.end {
+			if strings.TrimSpace(r.text[:x.Start-r.start]) == "" && strings.TrimSpace(r.text[x.End-r.start:]) == "" {
+				r.image, r.dest = true, x.Dest
+			}
+			return
+		}
+	}
 }
 
 // underlines reports whether text is the line of = or - under a setext
