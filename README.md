@@ -133,4 +133,4 @@ go test ./...
 
 本项目基于 [MyGo](https://github.com/egoist/mygo)，保留了上游的提交历史。感谢 MyGo 的作者及贡献者。
 
-项目沿用 [MIT 许可](LICENSE)。`internal/shader` 采用 [Apache 2.0 许可](internal/shader/LICENSE)。
+项目沿用 [MIT 许可](LICENSE)。`internal/shader` 和 `internal/shaderir` 中源自 Ebitengine 的代码采用 [Apache 2.0 许可](internal/shader/LICENSE)。
