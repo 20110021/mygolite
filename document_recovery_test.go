@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -17,6 +18,11 @@ import (
 
 // recoveryDocs keeps the automatic restore from racing the explicit restores below.
 func recoveryDocs(t *testing.T) *Documents[string] {
+	t.Helper()
+	return recoveryDocsOf(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+}
+
+func recoveryDocsOf(t *testing.T, opts DocumentsOptions[string]) *Documents[string] {
 	t.Helper()
 	docRegistry.Lock()
 	launched := docRegistry.launched
@@ -27,7 +33,7 @@ func recoveryDocs(t *testing.T) *Documents[string] {
 		docRegistry.launched = launched
 		docRegistry.Unlock()
 	}()
-	return testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	return testDocs(t, opts)
 }
 
 func writeRecoveryOrphan(t *testing.T, ds *Documents[string], name string, entries []recoveryEntry, copies map[string]string) string {
@@ -375,4 +381,50 @@ func TestDocumentRecoveryDoesNotSayDeletedWhenItCannotLook(t *testing.T) {
 		return
 	}
 	t.Fatalf("the document of %s was not restored", path)
+}
+
+func TestDocumentRecoveryReadsAndWritesItsOwnWay(t *testing.T) {
+	ds := recoveryDocsOf(t, DocumentsOptions[string]{
+		Autosave: AutosaveOff,
+		ReadRecovery: func(r io.Reader) (string, error) {
+			b, err := io.ReadAll(r)
+			return strings.TrimPrefix(string(b), "copy:"), err
+		},
+		WriteRecovery: func(w io.Writer, s string) error {
+			_, err := io.WriteString(w, "copy:"+s)
+			return err
+		},
+	})
+	d := ds.New()
+	d.Set("text")
+	if !d.backup() {
+		t.Fatal("no recovery copy")
+	}
+	root, err := ds.kind.recovery.root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies, _ := filepath.Glob(filepath.Join(root, "*", d.id))
+	if len(copies) != 1 || readString(t, copies[0]) != "copy:text" {
+		t.Fatalf("the recovery copies are %q", copies)
+	}
+	path := filepath.Join(t.TempDir(), "a.txt")
+	if err := d.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, path); got != "text" {
+		t.Errorf("the file has %q", got)
+	}
+
+	writeRecoveryOrphan(t, ds, "own-way", []recoveryEntry{{ID: "one", Name: "One"}}, map[string]string{"one": "copy:kept"})
+	if n := ds.kind.restore(); n != 1 {
+		t.Fatalf("restored %d documents, want one", n)
+	}
+	found := false
+	for _, o := range ds.Documents() {
+		found = found || o.Content() == "kept"
+	}
+	if !found {
+		t.Error("the recovery copy was not read its own way")
+	}
 }

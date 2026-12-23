@@ -260,7 +260,7 @@ func (b *docBase) backup() bool {
 		e.Name = b.name
 	}
 	b.mu.Unlock()
-	if err := b.kind.recovery.save(e, snap.write); err != nil {
+	if err := b.kind.recovery.save(e, snap.backup); err != nil {
 		log.Printf("mygo: documents: cannot write the recovery copy of %s: %v", e.Name+e.Path, err)
 		return false
 	}
@@ -300,7 +300,7 @@ func (k *docKind) restore() int {
 		if err != nil {
 			continue
 		}
-		v, err := k.read(f)
+		v, err := k.readRecovery(f)
 		f.Close()
 		if err != nil {
 			log.Printf("mygo: documents: cannot read the recovery copy of %s: %v", e.Name+e.Path, err)

@@ -65,6 +65,11 @@ type DocumentsOptions[T any] struct {
 	// on the main thread, where the app changes it. It is called with the
 	// content and returns a copy that nothing changes, which Write gets.
 	Snapshot func(content T) T
+	// ReadRecovery and WriteRecovery, when set, are Read and Write for a
+	// document's recovery copy, which can so keep what its file does not
+	// say, such as the encoding a text is in.
+	ReadRecovery  func(r io.Reader) (T, error)
+	WriteRecovery func(w io.Writer, content T) error
 	// Equal, when set, compares contents: a document whose content is
 	// Equal to what its file has is not edited, so that undoing back to
 	// it, or typing a character and deleting it, leaves the document
@@ -157,6 +162,12 @@ func NewDocuments[T any](opts DocumentsOptions[T]) *Documents[T] {
 			return &ds.newDocument(v, name).docBase, nil
 		},
 		read: func(r io.Reader) (any, error) { return opts.Read(r) },
+		readRecovery: func(r io.Reader) (any, error) {
+			if opts.ReadRecovery != nil {
+				return opts.ReadRecovery(r)
+			}
+			return ds.kind.read(r)
+		},
 		empty: func() any {
 			if opts.New != nil {
 				return opts.New()
@@ -310,8 +321,15 @@ func (d *Document[T]) capture() docSnapshot {
 		if snap := d.ds.opts.Snapshot; snap != nil {
 			v = snap(v)
 		}
-		write := d.ds.opts.Write
-		return docSnapshot{at: at, value: v, write: func(w io.Writer) error { return write(w, v) }}
+		write, backup := d.ds.opts.Write, d.ds.opts.WriteRecovery
+		if backup == nil {
+			backup = write
+		}
+		return docSnapshot{
+			at: at, value: v,
+			write:  func(w io.Writer) error { return write(w, v) },
+			backup: func(w io.Writer) error { return backup(w, v) },
+		}
 	}
 	if d.ds.opts.Snapshot != nil {
 		return onMainValue(take)
@@ -369,11 +387,12 @@ func (d *Document[T]) restore(v any) {
 func (d *Document[T]) makeWindow() *Window { return d.ds.opts.Window(d) }
 
 // docSnapshot is what a write of a document writes: the content at
-// change at.
+// change at. backup writes it to a recovery copy.
 type docSnapshot struct {
-	at    uint64
-	value any
-	write func(io.Writer) error
+	at     uint64
+	value  any
+	write  func(io.Writer) error
+	backup func(io.Writer) error
 }
 
 // docOps is what the generic Document gives the rest of the document
@@ -780,10 +799,12 @@ type docKindConfig struct {
 	askOnQuit     bool
 	noUntitled    bool
 	// create makes a document with content, untitled with name; read
-	// reads a content; empty is the content of a new document.
-	create func(content any, name string) (*docBase, error)
-	read   func(r io.Reader) (any, error)
-	empty  func() any
+	// reads a content, and readRecovery one from a recovery copy; empty is
+	// the content of a new document.
+	create       func(content any, name string) (*docBase, error)
+	read         func(r io.Reader) (any, error)
+	readRecovery func(r io.Reader) (any, error)
+	empty        func() any
 }
 
 func newDocKind(c docKindConfig) *docKind {
