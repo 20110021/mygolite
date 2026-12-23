@@ -98,6 +98,7 @@ type layKey struct {
 	gen       uint32
 	first     bool
 	indent    Indent
+	space     float32 // above the first line, clear of what covers it
 }
 
 // paintKey is what a row painted of the selection and the caret.
@@ -105,6 +106,8 @@ type paintKey struct {
 	selA, selB int
 	caret      int
 	nl, dim    bool
+	// found is the generation of the search that shows, from 1.
+	found uint64
 }
 
 // composed returns where the composition is in display runes, and its
@@ -217,6 +220,9 @@ func (ed *editor) read(lv *lineView, p int) {
 func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	ed.read(lv, p)
 	k := layKey{info: lv.info, revealed: revealed{-1, -1, -1}, width: width, gen: ed.lookGen, first: p == 0, indent: ed.doc.indent}
+	if p == 0 {
+		k.space = ed.cover.space
+	}
 	if ed.revealAt >= 0 {
 		k.revealed, k.lead = lv.info.reveal(ed.revealAt), lv.info.inLead(ed.revealAt)
 	}
@@ -240,6 +246,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if info.heading > 0 && !k.first {
 		lv.above = lk.size * lk.Headings[info.heading-1].Top
 	}
+	lv.above += k.space
 	w := max(width-2*lv.left-1, 1)
 	var hung *hungText
 	if len(info.levels) > 0 {

@@ -45,7 +45,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	}
 	hung, _ := lv.t.(*hungText)
 	if hung != nil {
-		ed.drawBars(p, hung, r, x)
+		ed.drawBars(p, hung, ui.Rect{X: r.X, Y: r.Y + lv.key.space, W: r.W, H: r.H - lv.key.space}, x)
 	}
 	// What is behind code.
 	start := 0
@@ -62,7 +62,25 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		}
 		start = rn.end
 	}
-	if k.selA < k.selB || k.nl {
+	found, current := ed.found(i, lv), match{}
+	for _, m := range found {
+		c := lk.Match
+		if m.current {
+			c, current = lk.MatchCurrent, m
+		}
+		for _, s := range lv.t.selection(m.start, m.end) {
+			h := min(s.H, lk.lineStyle(lv.info.heading).Size*1.45)
+			p.Fill(ui.Rect{X: x + s.X - 1, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, c, 3)
+		}
+	}
+	// colorAt returns the color of display rune i, of run rn or nil.
+	colorAt := func(i int, rn *run) style.Color {
+		if i >= current.start && i < current.end {
+			return lk.MatchText
+		}
+		return ed.colorOf(rn)
+	}
+	if (k.selA < k.selB || k.nl) && !current.current {
 		sel := lk.Selection
 		if k.dim {
 			sel = style.Palette.Text.Alpha(0.12)
@@ -90,14 +108,11 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		ed.drawLead(p, hung, marks, in, x, y)
 	}
 	if tr != nil {
-		ed.drawTurn(p, lv, tr, parts, togo, x, y)
+		ed.drawTurn(p, lv, tr, parts, togo, x, y, colorAt)
 	} else {
 		lv.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
 			p.TextColored(l, x+lx, y+ly, lk.Text, func(c int) (style.Color, bool) {
-				if rn := lv.runAt(r0 + c); rn != nil {
-					return rn.color, true
-				}
-				return style.Color{}, false
+				return colorAt(r0+c, lv.runAt(r0+c)), true
 			})
 		})
 	}
@@ -133,6 +148,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 // the focus.
 func (ed *editor) paintKeyOf(i int, lv *lineView) paintKey {
 	k := paintKey{caret: -1}
+	if s := ed.searching(); s != nil {
+		k.found = s.gen.Peek() + 1
+	}
 	a, z := ed.selection()
 	ps := ed.text.paraStart(i)
 	pe := ps + lv.info.runes
@@ -151,7 +169,7 @@ func (ed *editor) paintKeyOf(i int, lv *lineView) paintKey {
 // drawTurn paints the text of a line on its way, togo of it left: the marks
 // that hide where they were, and then the text, each rune as far from its
 // place as its part is.
-func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, togo, x, y float32) {
+func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, togo, x, y float32, colorAt func(i int, rn *run) style.Color) {
 	if len(tr.out) > 0 {
 		from, a := tr.from, togo*togo // gone before the text is over them
 		from.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
@@ -176,10 +194,11 @@ func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, 
 			if k < len(parts) {
 				at = parts[k]
 			}
-			col := ed.look.Text
+			var rn *run
 			if r < len(lv.runs) {
-				col = lv.runs[r].color
+				rn = &lv.runs[r]
 			}
+			col := colorAt(i, rn)
 			if a := max(0, min(1-at.gap.x, 1)); a < 1 {
 				col = col.Alpha(a)
 			}

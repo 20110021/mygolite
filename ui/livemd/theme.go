@@ -16,6 +16,9 @@ type Theme struct {
 	CaretWidth float32
 	// Muted is the color of the placeholder.
 	Muted style.Color
+	// Match is behind what a search found, MatchCurrent behind the one it
+	// is at, whose text is MatchText.
+	Match, MatchCurrent, MatchText style.Color
 	// QuoteBar is the color of the bar beside a quote. The markers of
 	// lists are Muted.
 	QuoteBar style.Color
@@ -41,6 +44,7 @@ type HeadingStyle struct {
 }
 
 var defaultTheme = Theme{
+	Match: style.Palette.Text.Alpha(0.12), MatchCurrent: style.Palette.Text, MatchText: style.Palette.Background,
 	QuoteBar: style.Palette.TextMuted.Alpha(0.35),
 	Text:     style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
 	Caret: style.Palette.Text, Selection: style.Palette.Selection, Muted: style.Palette.TextMuted,
@@ -75,7 +79,8 @@ func (t Theme) resolve() Theme {
 		def style.Color
 	}{
 		{&t.Mark, d.Mark}, {&t.Heading, t.Text}, {&t.Caret, d.Caret}, {&t.Selection, d.Selection},
-		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.Code, d.Code}, {&t.CodeBackground, d.CodeBackground},
+		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.Code, d.Code},
+		{&t.Match, d.Match}, {&t.MatchCurrent, d.MatchCurrent}, {&t.MatchText, d.MatchText}, {&t.CodeBackground, d.CodeBackground},
 	} {
 		if !c.c.IsSet() {
 			*c.c = c.def

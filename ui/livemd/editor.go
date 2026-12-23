@@ -42,6 +42,14 @@ type Options struct {
 	// Motion returns how softly things move, asked as they do; nil is the
 	// default.
 	Motion func() Motion
+	// Search, if set, is a search of the document, whose matches the editor
+	// marks while it shows.
+	Search *Search
+	// CoverFunc, if set, returns how wide and high what floats over the
+	// editor's top right corner is, as a panel that searches, or 0. The
+	// text goes down as far as shows the match under it, and back once
+	// nothing covers it.
+	CoverFunc func() (w, h float32)
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.
 	OnChange func()
@@ -98,6 +106,7 @@ type editor struct {
 	revealSoft bool
 	slide      slide
 	glideLoop  *ui.FrameLoop
+	cover      cover
 	gliding    bool
 	glideNew   bool    // no frame of it yet
 	glideV     float32 // how fast it goes
@@ -157,6 +166,9 @@ var (
 	editorStyle = style.Of(style.Overflow(style.Scroll), style.Grow(1), style.Padding(0), style.Cursor(style.CursorText), style.MinHeight(40))
 	rowStyle    = style.Of(style.Direction(style.Vertical), style.Align(style.Stretch), style.Padding(0))
 )
+
+// matchRoom is the most room above and below a match the search goes to.
+const matchRoom = 120
 
 // madeEditor is told of each editor made, in tests.
 var madeEditor func(ed *editor)
@@ -219,10 +231,13 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if madeEditor != nil {
 		madeEditor(ed)
 	}
-	ed.glideLoop = ui.OnFrame(ed.glideStep)
+	ed.glideLoop, ed.cover.loop = ui.OnFrame(ed.glideStep), ui.OnFrame(ed.coverStep)
 	// The editor follows its document.
 	ui.Effect(func() {
 		doc.track()
+		if s := ed.opts.Search; s != nil {
+			s.gen.Get()
+		}
 		ui.Untrack(func() struct{} { ed.sync(); return struct{}{} })
 	})
 	if f := ed.opts.FontSizeFunc; f != nil {
@@ -230,6 +245,9 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	}
 	if f := ed.opts.LineCharsFunc; f != nil {
 		ui.Watch(f, func(n, _ int) { ed.setSize(ed.opts.FontSize, n) })
+	}
+	if f := ed.opts.CoverFunc; f != nil {
+		ui.Watch(func() [2]float32 { w, h := f(); return [2]float32{w, h} }, func(c, _ [2]float32) { ed.setCover(c[0], c[1]) })
 	}
 	// The caret shows while the window is drawn active.
 	ui.Watch(ed.active.Get, func(bool, bool) {
@@ -452,7 +470,10 @@ func (ed *editor) moveIDs(old source, c change) {
 
 // setRevealAt has the marks at the caret show.
 func (ed *editor) setRevealAt() {
+	at, hidden := ed.matchHidden()
 	switch {
+	case hidden:
+		ed.revealAt = at
 	case !ed.focused || ed.opts.ReadOnly:
 		ed.revealAt = -1
 	case !ed.dragging:
@@ -494,8 +515,15 @@ func (ed *editor) refresh() {
 		ed.revealHeld = false
 		if lv := ed.view(i, ed.width); !held {
 			_, cy, ch := ed.caretIn(i, lv)
-			if !soft || !ed.glide(i, lv.above+cy, max(ch, 1)) {
-				ed.list.Reveal(i, lv.above+cy, max(ch, 1))
+			y, h := lv.above+cy, max(ch, 1)
+			if s := ed.searching(); s != nil && s.at() >= 0 {
+				// A match shows with some of the text around it.
+				room := max(0, min(matchRoom, (ed.el.LayoutBounds().H-h)/3))
+				y, h = y-room, h+2*room
+				ed.uncover(i, lv)
+			}
+			if !soft || !ed.glide(i, y, h) {
+				ed.list.Reveal(i, y, h)
 			}
 		}
 	}
