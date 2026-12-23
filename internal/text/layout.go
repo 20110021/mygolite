@@ -1326,6 +1326,17 @@ func (s *System) ReleaseShaping() {
 	}
 }
 
+// TrimLayouts forgets the layouts the last frames did not ask for, for when
+// a window goes idle: EndFrame, which lets old ones go, does not run then,
+// and each step of typing left one behind. What shows holds its own.
+func (s *System) TrimLayouts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.oldest != nil && uint32(s.frame)-s.oldest.used > liveLayoutFrames {
+		s.removeLayout(s.oldest)
+	}
+}
+
 // Head returns the first n lines of l as a layout of their own, which p, l's
 // parameters with their text and what follows it as After, would make; it
 // shares their glyphs with l. The lines are to be of one paragraph, wrapped

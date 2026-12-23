@@ -412,6 +412,7 @@ func (h *windowHost) idle() {
 	h.soft.Release()
 	if h.e.text != nil {
 		h.e.text.ReleaseShaping()
+		h.e.text.TrimLayouts()
 		h.e.text.TrimAtlases()
 	}
 	if r, ok := h.gpu.(idleTrimmer); ok {
