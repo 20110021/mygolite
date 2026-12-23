@@ -27,6 +27,10 @@ type Options struct {
 	// PaddingY that above and below the text.
 	MaxWidth           float32
 	PaddingX, PaddingY float32
+	// MaxWidthFunc, if set, returns MaxWidth instead, and again whenever
+	// what it reads changes: the lines break anew, as when the window is
+	// resized.
+	MaxWidthFunc func() float32
 	// ReadOnly shows the text without letting the user change it.
 	ReadOnly bool
 	// Theme sets how the text looks.
@@ -206,6 +210,9 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		doc.track()
 		ui.Untrack(func() struct{} { ed.sync(); return struct{}{} })
 	})
+	if f := ed.opts.MaxWidthFunc; f != nil {
+		ui.Watch(f, func(w, _ float32) { ed.setMaxWidth(w) })
+	}
 	// The caret shows while the window is drawn active.
 	ui.Watch(ed.active.Get, func(bool, bool) {
 		ed.restartBlink()
@@ -268,6 +275,17 @@ func (ed *editor) setLook() bool {
 	ed.look = lk
 	ed.lookGen++
 	return true
+}
+
+// setMaxWidth sets the most the lines take, and breaks them anew.
+func (ed *editor) setMaxWidth(w float32) {
+	if w == ed.opts.MaxWidth {
+		return
+	}
+	ed.opts.MaxWidth = w
+	ed.lookGen++
+	ed.slide.id, ed.hasDesired = 0, false // the caret is elsewhere at once
+	ed.refresh()
 }
 
 // newIDs returns n ids no line has had.
