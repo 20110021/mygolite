@@ -289,11 +289,15 @@ type Document struct {
 	// buf holds the source as text is appended: its bytes before the
 	// source's length never change, so that the source is a string over
 	// them, and appending copies only the text appended.
-	buf    []byte
-	ext    Extensions
-	blocks []Block
-	segs   []seg
-	refs   map[string]linkRef
+	buf []byte
+	// recycle has edits write the source by turns into buf and spare (see
+	// Recycle).
+	recycle bool
+	spare   []byte
+	ext     Extensions
+	blocks  []Block
+	segs    []seg
+	refs    map[string]linkRef
 	// defs are the link reference definitions in order, duplicates
 	// included, which take over as edits remove those before them.
 	defs  []definition
@@ -509,6 +513,11 @@ func (d *Document) Append(text string) {
 		return
 	}
 	d.reserve(text)
+	if d.recycle && (len(d.buf) != len(d.src) || len(d.src) == 0 || unsafe.StringData(d.src) != unsafe.SliceData(d.buf) || cap(d.buf)-len(d.buf) < len(text)) {
+		d.src = d.splice(len(d.src), len(d.src), text)
+		d.parseTail()
+		return
+	}
 	if len(d.buf) != len(d.src) || len(d.src) > 0 && unsafe.StringData(d.src) != unsafe.SliceData(d.buf) {
 		d.buf = append(make([]byte, 0, max(2*len(d.src)+len(text), 512)), d.src...)
 	}
@@ -563,6 +572,7 @@ func (d *Document) Edit(from, to int, text string) {
 	if from == to && text == "" {
 		return
 	}
+	defer d.changed()
 	if from == len(d.src) && to == from {
 		d.Append(text)
 		return

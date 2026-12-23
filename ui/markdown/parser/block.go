@@ -318,22 +318,19 @@ func (d *Document) edit(from, to int, text string) {
 	}
 	old := d.src
 	delta := len(text) - (to - from)
-	prev := 0
-	for j, k := 1, 0; j < len(d.blocks); j = d.blocks[j].Next {
-		if int(d.blocks[j].parse.firstLine) > from {
-			break
-		}
-		// A table made of a paragraph's last line goes with the paragraph.
-		if d.blocks[j].parse.joined == 0 {
-			prev = k
-		}
-		k = j
+	prev := d.topAt(from)
+	// A table made of a paragraph's last line goes with the paragraph.
+	for prev > 0 && d.blocks[prev].parse.joined != 0 {
+		prev = d.topOf(prev - 1)
+	}
+	if prev > 0 {
+		prev = d.topOf(prev - 1)
 	}
 	at, off := 1, 0
 	if prev > 0 {
 		at, off = d.restartOf(prev)
 	}
-	d.src = old[:from] + text + old[to:]
+	d.src = d.splice(from, to, text)
 	if from < d.fmScanned {
 		// The lines before the edit's are still those searched.
 		d.fmScanned = lineStartOf(old, from)
@@ -501,14 +498,8 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 	if strings.ContainsAny(text, "\r\n") || strings.ContainsAny(old[from:to], "\r\n") {
 		return false
 	}
-	tbl := -1
-	for j := 1; j < len(d.blocks); j = d.blocks[j].Next {
-		if int(d.blocks[j].parse.firstLine) > from {
-			break
-		}
-		tbl = j
-	}
-	if tbl < 0 || d.blocks[tbl].Kind != Table || d.blocks[tbl].parse.joined != 0 {
+	tbl := d.topAt(from)
+	if tbl == 0 || d.blocks[tbl].Kind != Table || d.blocks[tbl].parse.joined != 0 {
 		return false
 	}
 	cols := int(d.blocks[tbl].parse.columns)
@@ -556,7 +547,7 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 	}
 
 	delta := len(text) - (to - from)
-	d.src = old[:from] + text + old[to:]
+	d.src = d.splice(from, to, text)
 
 	base := rowLineStart + firstNS
 	lineRestLen := len(newLine) - firstNS
@@ -583,7 +574,9 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 				}
 			}
 			if cb.textS >= 0 {
-				cb.text = d.src[at:newEnd]
+				if len(d.src) < ownFrom && !d.recycle {
+					cb.text = d.src[at:newEnd] // rather than hold the old source
+				}
 				cb.textS = int32(at)
 			}
 		} else {
@@ -1504,7 +1497,7 @@ func (p *blockParser) openNewBlocks(container *int, allMatched bool) {
 			b.parse.fenceChar = c
 			b.parse.fenceLength = int32(n)
 			b.parse.fenceOffset = int32(p.firstNonspace - p.offset)
-			b.info = unescapeString(strings.Trim(p.ln[p.firstNonspace+n:], " \t"))
+			b.info = d.own(unescapeString(strings.Trim(p.ln[p.firstNonspace+n:], " \t")))
 			b.End = p.lineStart + len(p.ln)
 			p.advanceOffset(len(p.ln)-p.offset, false)
 
@@ -1540,7 +1533,7 @@ func (p *blockParser) openNewBlocks(container *int, allMatched bool) {
 			start := p.lineStart + p.firstNonspace
 			p.advanceOffset(p.firstNonspace+n-p.offset, false)
 			*container = p.addChild(cont, FootnoteDefinition, start)
-			d.blocks[*container].info = label
+			d.blocks[*container].info = d.own(label)
 			if key := normalizeLabel(label); d.notes[key] == 0 {
 				d.notes[key] = *container
 			}
@@ -1992,7 +1985,7 @@ func (d *Document) contentOf(i int) (string, int) {
 		if strings.Contains(s, `\|`) {
 			b.text, b.textS = strings.ReplaceAll(s, `\|`, "|"), -1
 		} else {
-			b.text, b.textS = s, segs[0].start
+			b.text, b.textS = d.own(s), segs[0].start
 		}
 		return b.text, int(b.textS)
 	}
@@ -2011,7 +2004,7 @@ func (d *Document) contentOf(i int) (string, int) {
 	last := segs[len(segs)-1]
 	if contiguous {
 		// Without the final newline, which nothing needs.
-		b.text, b.textS = d.src[segs[0].start:last.end], segs[0].start
+		b.text, b.textS = d.own(d.src[segs[0].start:last.end]), segs[0].start
 		return b.text, int(b.textS)
 	}
 	total := len(segs) - 1

@@ -277,6 +277,7 @@ func composeChanges(a, b change) change {
 func (d *Document) parsed() *parser.Document {
 	if d.md == nil {
 		d.md = parser.New(parser.Default | parser.ExtFrontmatter)
+		d.md.Recycle()
 		d.md.Set(d.text.String())
 	} else if d.mdVersion != d.version {
 		if c, ok := d.since(d.mdVersion); ok {
