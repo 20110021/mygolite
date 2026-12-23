@@ -99,6 +99,9 @@ type look struct {
 	lineH  float32
 }
 
+// rowHeight is about how high a line of one visual line is.
+func (lk *look) rowHeight() float32 { return lk.size * max(lk.lineH, 1.4) }
+
 // lineStyle returns the text style of a line of a heading of level, or of
 // the body for 0.
 func (lk *look) lineStyle(level int) text.Style {

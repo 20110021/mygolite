@@ -420,8 +420,14 @@ func (ed *editor) catchUp() {
 // margin returns the room left and right of the text in rows of width.
 func (ed *editor) margin(width float32) float32 {
 	m := ed.opts.PaddingX
-	if ed.opts.MaxWidth > 0 {
-		m = max(m, (width-ed.opts.MaxWidth)/2)
+	most := ed.opts.MaxWidth
+	if ed.lineChars > 0 {
+		// Half a character more, for the caret and for punctuation and
+		// emphasis, which some sizes set a little wider.
+		most = (float32(ed.lineChars) + 0.5) * ed.charWidth()
+	}
+	if most > 0 {
+		m = max(m, (width-most)/2)
 	}
 	return m
 }

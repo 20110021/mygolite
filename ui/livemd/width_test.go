@@ -11,17 +11,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The lines take another width at once, and are laid out as an editor made
+// The lines take another width or font size at once, and are laid out as an editor made
 // with it lays them out.
-func TestMaxWidthFunc(t *testing.T) {
+func TestSizeFuncs(t *testing.T) {
 	var b strings.Builder
 	for i := range 60 {
 		fmt.Fprintf(&b, "%d %s\n\n- %s\n\n", i, strings.Repeat("字", 30+i*7%90), strings.Repeat("项", 50))
 	}
 	b.WriteString(longLine(rand.New(rand.NewPCG(3, 4)), 4000))
 	src := b.String()
-	width := ui.NewSignal(float32(320))
-	tt, ed := newTester(t, src, Options{FontSize: 16, PaddingX: 32, MaxWidthFunc: width.Get})
+	chars, font := ui.NewSignal(20), ui.NewSignal(float32(16))
+	tt, ed := newTester(t, src, Options{LineHeight: 1.8, PaddingX: 32, FontSizeFunc: font.Get, LineCharsFunc: chars.Get})
 	// Some way down.
 	at := len([]rune(src[:strings.Index(src, "\n\n30 ")])) + 12
 	ed.doc.SetSelection(at, at)
@@ -34,39 +34,60 @@ func TestMaxWidthFunc(t *testing.T) {
 		_, y, _ := ed.caretIn(ed.caretPara(), lv)
 		return lv.el.LayoutBounds().Y + lv.above + y
 	}
-	for _, w := range []float32{512, 160, 0, 480} {
+	for _, c := range []struct {
+		chars int
+		font  float32
+	}{{32, 16}, {10, 16}, {10, 24}, {0, 24}, {0, 12}, {15, 32}, {30, 16}} {
 		was := caretY()
-		width.Set(w)
+		chars.Set(c.chars)
+		font.Set(c.font)
 		tt.Frame()
 		if ed.slide.x != (spring{}) || ed.slide.y != (spring{}) {
-			t.Errorf("at %v the caret slides", w)
+			t.Errorf("at %v the caret slides", c)
 		}
 		if now := caretY(); abs32(now-was) > 1 {
-			t.Errorf("at %v the caret's line went from %v to %v", w, was, now)
+			t.Errorf("at %v the caret's line went from %v to %v", c, was, now)
 		}
-		left, room := float32(32), float32(600-64)
-		if w > 0 && w < room {
-			left, room = (600-w)/2, w
-		}
-		_, other := newTester(t, src, Options{FontSize: 16, PaddingX: 32, MaxWidth: w})
+		_, other := newTester(t, src, Options{FontSize: c.font, LineHeight: 1.8, PaddingX: 32, LineCharsFunc: func() int { return c.chars }})
 		for id, lv := range ed.rows {
 			p, _ := ed.index(id)
 			want := other.view(p, ed.width)
-			if lv.left != left || lv.h != want.h {
-				t.Errorf("at %v line %d is %v high from %v, want %v from %v", w, p, lv.h, lv.left, want.h, left)
+			if lv.left != want.left || lv.h != want.h {
+				t.Errorf("at %v line %d is %v high from %v, want %v from %v", c, p, lv.h, lv.left, want.h, want.left)
 			}
 			if lv.turn != nil {
-				t.Errorf("at %v line %d moves", w, p)
-			}
-		}
-		if p := ed.caretPara(); len(ed.view(p, ed.width).info.levels) == 0 {
-			_, n, _, _ := ed.view(p, ed.width).t.line(text.CaretPosition{})
-			if n > int(room/16)+2 {
-				t.Errorf("at %v a line has %d runes", w, n)
+				t.Errorf("at %v line %d moves", c, p)
 			}
 		}
 	}
 	if ed.doc.CanUndo() || ed.doc.Text() != src {
 		t.Error("the text changed")
+	}
+}
+
+// A line has as many characters at every size, and paragraphs are indented
+// by two of them, typed or not.
+func TestLineChars(t *testing.T) {
+	line := strings.Repeat("字", 300)
+	tt, ed := newTester(t, typedIndent+line+"\n"+line+"\n"+strings.Repeat("远处的灯火，一点点亮起来。", 20))
+	tt.Resize(2000, 600)
+	tt.Frame()
+	for _, size := range []float32{12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 40} {
+		for _, n := range []int{20, 32, 40, 50} {
+			ed.doc.SetIndent(IndentTyped)
+			ed.setSize(size, n)
+			tt.Frame()
+			for p, want := range []int{n, n, n} {
+				if _, end, _, _ := ed.view(p, ed.width).t.line(text.CaretPosition{}); end != want {
+					t.Errorf("at %v line %d has %d characters, want %d", size, p, end, want)
+				}
+			}
+			typed := startOf(ed, 0)
+			ed.doc.SetIndent(IndentAuto)
+			tt.Frame()
+			if auto := startOf(ed, 1); abs32(auto-typed) > 0.1 || abs32(startOf(ed, 0)-typed) > 0.1 {
+				t.Errorf("at %v paragraphs are indented by %v and %v, want %v", size, startOf(ed, 0), auto, typed)
+			}
+		}
 	}
 }

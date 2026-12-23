@@ -87,7 +87,7 @@ func (ed *editor) firstIndent(info *lineInfo) float32 {
 	if ed.doc.indent != IndentAuto || !info.body {
 		return 0
 	}
-	em := ed.look.size
+	em := ed.charWidth()
 	x := float32(0)
 	if info.indent > 0 {
 		s := info.text[:runeOffset(info.text, info.indent)]
@@ -106,7 +106,7 @@ func (ed *editor) tabbed(st text.Style, s string) text.Style {
 	ed.ts.UseTabSize()
 	space := ed.ts.Layout(text.Params{Text: " ", Style: st, KeepSpaces: true})
 	if w, _, _ := space.CaretAt(caretBefore(1)); w > 0 {
-		st.TabSize = indentEm * ed.look.size / w
+		st.TabSize = indentEm * ed.charWidth() / w
 	}
 	return st
 }

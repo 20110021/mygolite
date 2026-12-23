@@ -98,7 +98,7 @@ func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, fl
 		} else {
 			s.x, s.y = spring{}, spring{}
 		}
-		if s.typed && dy != 0 || abs32(dy) > slideLines*ed.look.size*max(ed.look.lineH, 1.4) {
+		if s.typed && dy != 0 || abs32(dy) > slideLines*ed.look.rowHeight() {
 			dx, dy, s.x, s.y = 0, 0, spring{}, spring{}
 		}
 		s.x.x += dx

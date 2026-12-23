@@ -1,6 +1,7 @@
 package livemd
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -27,10 +28,13 @@ type Options struct {
 	// PaddingY that above and below the text.
 	MaxWidth           float32
 	PaddingX, PaddingY float32
-	// MaxWidthFunc, if set, returns MaxWidth instead, and again whenever
-	// what it reads changes: the lines break anew, as when the window is
-	// resized.
-	MaxWidthFunc func() float32
+	// FontSizeFunc, if set, returns FontSize instead, and LineCharsFunc
+	// how many Chinese characters a line takes at the most instead of
+	// MaxWidth, 0 for all there is room for. They are asked again whenever
+	// what they read changes: the lines are laid out anew at once, as when
+	// the window is resized.
+	FontSizeFunc  func() float32
+	LineCharsFunc func() int
 	// ReadOnly shows the text without letting the user change it.
 	ReadOnly bool
 	// Theme sets how the text looks.
@@ -76,6 +80,11 @@ type editor struct {
 	views map[uint64]*lineView
 	rows  map[uint64]*lineView
 	width float32 // the rows'
+	// lineChars is what LineCharsFunc returned, and char how wide a
+	// character is, as of the look charGen.
+	lineChars int
+	char      float32
+	charGen   uint32
 
 	// The selection, as the document has it, and the caret's edge where
 	// two places are one offset; the x Up and Down keep.
@@ -163,6 +172,12 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if len(options) > 0 {
 		ed.opts = options[0]
 	}
+	if f := ed.opts.FontSizeFunc; f != nil {
+		ed.opts.FontSize = ui.Untrack(f)
+	}
+	if f := ed.opts.LineCharsFunc; f != nil {
+		ed.lineChars, ed.opts.MaxWidth = ui.Untrack(f), 0
+	}
 	ui.Untrack(ed.setLook) // and again as lines are measured
 	doc.lock()
 	doc.unlock()
@@ -171,7 +186,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	ed.ids = ed.newIDs(ed.text.ParagraphCount())
 	ed.items = ui.NewSignalFunc(ed.ids, func(a, b []uint64) bool { return false }).OwnedWrite() // synced as the document changes
 	ed.list = ui.List(ed.items, func(id uint64) uint64 { return id }, ed.mount).
-		EstimatedRowHeight(ed.look.size * max(ed.look.lineH, 1.4)).RowStyle(rowStyle).
+		EstimatedRowHeight(ed.look.rowHeight()).RowStyle(rowStyle).
 		HoldRow(ed.heldLine).
 		OnWidth(func(w float32) {
 			if w > 0 {
@@ -210,8 +225,11 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		doc.track()
 		ui.Untrack(func() struct{} { ed.sync(); return struct{}{} })
 	})
-	if f := ed.opts.MaxWidthFunc; f != nil {
-		ui.Watch(f, func(w, _ float32) { ed.setMaxWidth(w) })
+	if f := ed.opts.FontSizeFunc; f != nil {
+		ui.Watch(f, func(size, _ float32) { ed.setSize(size, ed.lineChars) })
+	}
+	if f := ed.opts.LineCharsFunc; f != nil {
+		ui.Watch(f, func(n, _ int) { ed.setSize(ed.opts.FontSize, n) })
 	}
 	// The caret shows while the window is drawn active.
 	ui.Watch(ed.active.Get, func(bool, bool) {
@@ -259,6 +277,17 @@ func (ed *editor) setLook() bool {
 		return false
 	}
 	ed.theme = t
+	lk := ed.lookOf(t)
+	if ed.lookGen != 0 && lk == ed.look {
+		return false
+	}
+	ed.look = lk
+	ed.lookGen++
+	return true
+}
+
+// lookOf returns how the text looks in the window's theme t.
+func (ed *editor) lookOf(t *ui.Theme) look {
 	lk := look{Theme: ed.opts.Theme.resolve(), family: ed.opts.Font, size: ed.opts.FontSize, lineH: ed.opts.LineHeight}
 	if lk.family == "" {
 		lk.family = t.Font
@@ -269,23 +298,35 @@ func (ed *editor) setLook() bool {
 	if lk.size <= 0 {
 		lk.size = 14
 	}
-	if ed.lookGen != 0 && lk == ed.look {
-		return false
-	}
-	ed.look = lk
-	ed.lookGen++
-	return true
+	return lk
 }
 
-// setMaxWidth sets the most the lines take, and breaks them anew.
-func (ed *editor) setMaxWidth(w float32) {
-	if w == ed.opts.MaxWidth {
+// setSize sets how large the text is and how many characters its lines take,
+// and lays them out anew.
+func (ed *editor) setSize(font float32, chars int) {
+	if font == ed.opts.FontSize && chars == ed.lineChars {
 		return
 	}
-	ed.opts.MaxWidth = w
+	ed.opts.FontSize, ed.lineChars = font, chars
+	ed.look = ed.lookOf(ed.theme)
 	ed.lookGen++
+	ed.list.EstimatedRowHeight(ed.look.rowHeight())
 	ed.slide.id, ed.hasDesired = 0, false // the caret is elsewhere at once
 	ed.refresh()
+}
+
+// charWidth returns how wide a Chinese character of the text is: a little
+// less than the font's size with fonts that close up as they grow.
+func (ed *editor) charWidth() float32 {
+	if ed.charGen != ed.lookGen {
+		const n = 16
+		l := ed.ts.Layout(text.Params{Text: strings.Repeat("字", n), Style: ed.look.lineStyle(0), Width: 1e6})
+		x, _, _ := l.CaretAt(text.CaretPosition{Index: n})
+		if ed.char, ed.charGen = x/n, ed.lookGen; x <= 0 {
+			ed.char = ed.look.size
+		}
+	}
+	return ed.char
 }
 
 // newIDs returns n ids no line has had.
