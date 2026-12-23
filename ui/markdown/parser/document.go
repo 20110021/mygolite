@@ -177,27 +177,19 @@ func alertOf(line string) Alert {
 // Block is a block of a document: blocks are in document order, a block's
 // children right after it, up to its Next.
 type Block struct {
+	// A long document has many blocks: the fields of a byte are together,
+	// so that none is padded.
+
 	Kind Kind
-	// Parent is the index of the block holding it, -1 for the root.
-	Parent int
-	// Next is the index after the block and its descendants.
-	Next int
-	// Start and End are the offsets of the block's bytes in the source,
-	// from its first character to the end of its last line.
-	Start, End int
 	// Open reports that the block is still open at the end of the
 	// source, so that more text can continue it: a fence without its
 	// closing fence, or the paragraph being written.
 	Open bool
-
-	// Level is a heading's, from 1 to 6.
-	Level int
-	// Ordered, Number (an ordered list's first), Marker (*, - or + for
-	// a bullet list, . or ) after an ordered list's numbers) and Tight
-	// (no blank lines between its items and their blocks) describe a
+	// Ordered, Marker (*, - or + for a bullet list, . or ) after an
+	// ordered list's numbers), Tight (no blank lines between its items
+	// and their blocks) and Number (an ordered list's first) describe a
 	// list.
 	Ordered bool
-	Number  int
 	Marker  byte
 	Tight   bool
 	// Task is an item's check box.
@@ -211,28 +203,40 @@ type Block struct {
 	// paragraph leaves a paragraph without lines (LineCount 0), which
 	// shows nothing.
 	Alert Alert
-	// Align is the alignment of a table's columns.
-	Align []Align
 
-	// info is a fenced code block's info string or a footnote's label.
-	info string
+	inlOK bool // inl holds its inlines
+	// healed tells inlines parsed completed, as the end of a streaming
+	// document's.
+	healed bool
 
 	// What the parser and the inline parser keep.
 	parse blockState
 	// segA and segB are the block's content lines in the document's
 	// segs, and segMark how many lines it held as the block began.
 	segA, segB, segMark int32
-	text                string
 	textS               int32 // the source offset of text[0] when text is a slice of the source, else -1
-	inl                 []Inline
-	inlOK               bool
+	rev                 uint32
+
+	// Parent is the index of the block holding it, -1 for the root.
+	Parent int
+	// Next is the index after the block and its descendants.
+	Next int
+	// Start and End are the offsets of the block's bytes in the source,
+	// from its first character to the end of its last line.
+	Start, End int
+	// Level is a heading's, from 1 to 6.
+	Level  int
+	Number int
+	// Align is the alignment of a table's columns.
+	Align []Align
+
+	// info is a fenced code block's info string or a footnote's label.
+	info string
+	text string
+	inl  []Inline
 	// labels are those its inlines looked up as references, to parse
 	// them anew when a definition of one comes or goes.
 	labels []string
-	rev    uint32
-	// healed tells inlines parsed completed, as the end of a streaming
-	// document's.
-	healed bool
 }
 
 // seg is a line of a leaf block's content: pad spaces (from a tab partly
@@ -290,10 +294,8 @@ type Document struct {
 	// source's length never change, so that the source is a string over
 	// them, and appending copies only the text appended.
 	buf []byte
-	// recycle has edits write the source by turns into buf and spare (see
-	// Recycle).
+	// recycle has changes write the source within buf (see Recycle).
 	recycle bool
-	spare   []byte
 	ext     Extensions
 	blocks  []Block
 	segs    []seg
@@ -489,7 +491,7 @@ func (d *Document) Set(src string) {
 	case len(src) > len(old) && src[:len(old)] == old:
 		// The new source is the string given, copied nowhere.
 		d.reserve(src[len(old):])
-		d.src = src
+		d.src, d.buf = src, nil
 		d.parseTail()
 		return
 	}
@@ -513,7 +515,7 @@ func (d *Document) Append(text string) {
 		return
 	}
 	d.reserve(text)
-	if d.recycle && (len(d.buf) != len(d.src) || len(d.src) == 0 || unsafe.StringData(d.src) != unsafe.SliceData(d.buf) || cap(d.buf)-len(d.buf) < len(text)) {
+	if d.recycle {
 		d.src = d.splice(len(d.src), len(d.src), text)
 		d.parseTail()
 		return
@@ -536,13 +538,14 @@ func (d *Document) reserve(text string) {
 		return
 	}
 	n := strings.Count(text, "\n")
+	lines := n - strings.Count(text, "\n\n") // but for blank ones
 	extra := 0
 	if d.ext&ExtTables != 0 && n > 0 {
 		if pipes := strings.Count(text, "|"); pipes > n {
 			extra = min(pipes, n*16)
 		}
 	}
-	d.blocks = slices.Grow(d.blocks, n+n/4+8+extra)
+	d.blocks = slices.Grow(d.blocks, lines+lines/4+8+extra)
 	if extra > 0 {
 		d.segs = slices.Grow(d.segs, n+extra)
 	}
@@ -572,7 +575,6 @@ func (d *Document) Edit(from, to int, text string) {
 	if from == to && text == "" {
 		return
 	}
-	defer d.changed()
 	if from == len(d.src) && to == from {
 		d.Append(text)
 		return

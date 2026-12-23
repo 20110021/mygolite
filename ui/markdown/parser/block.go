@@ -316,7 +316,6 @@ func (d *Document) edit(from, to int, text string) {
 	if d.editTableRow(from, to, text) {
 		return
 	}
-	old := d.src
 	delta := len(text) - (to - from)
 	prev := d.topAt(from)
 	// A table made of a paragraph's last line goes with the paragraph.
@@ -330,11 +329,11 @@ func (d *Document) edit(from, to int, text string) {
 	if prev > 0 {
 		at, off = d.restartOf(prev)
 	}
-	d.src = d.splice(from, to, text)
 	if from < d.fmScanned {
 		// The lines before the edit's are still those searched.
-		d.fmScanned = lineStartOf(old, from)
+		d.fmScanned = lineStartOf(d.src, from)
 	}
+	d.src = d.splice(from, to, text)
 	if at > 1 && d.frontmatterArrived() {
 		at, off = 1, 0
 	}
@@ -547,8 +546,6 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 	}
 
 	delta := len(text) - (to - from)
-	d.src = d.splice(from, to, text)
-
 	base := rowLineStart + firstNS
 	lineRestLen := len(newLine) - firstNS
 	rb.Start = base
@@ -566,7 +563,8 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 		if newEnd > rowEnd {
 			rowEnd = newEnd
 		}
-		if cb.inlOK && old[cb.Start:cb.End] == d.src[at:newEnd] {
+		content := newLine[at-rowLineStart : newEnd-rowLineStart]
+		if cb.inlOK && old[cb.Start:cb.End] == content {
 			if cellDelta := at - cb.Start; cellDelta != 0 {
 				for x := range cb.inl {
 					cb.inl[x].Start += cellDelta
@@ -575,7 +573,7 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 			}
 			if cb.textS >= 0 {
 				if len(d.src) < ownFrom && !d.recycle {
-					cb.text = d.src[at:newEnd] // rather than hold the old source
+					cb.text = content // rather than hold the old source
 				}
 				cb.textS = int32(at)
 			}
@@ -589,6 +587,7 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 		}
 	}
 	rb.End = rowEnd
+	d.src = d.splice(from, to, text)
 
 	if r == numRows-1 {
 		d.blocks[tbl].End = rowEnd

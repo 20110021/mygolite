@@ -65,6 +65,28 @@ func TestRecycleMatchesWhole(t *testing.T) {
 	}
 }
 
+// TestRecycleOwnText checks that a document that recycles takes changes
+// made of its own source, which they overwrite.
+func TestRecycleOwnText(t *testing.T) {
+	d := New(Default)
+	d.Recycle()
+	d.Set("one two three\n")
+	d.Edit(0, 0, "zero ")
+	d.Edit(0, 0, d.Source()[5:13])
+	if got, want := d.Source(), "one two zero one two three\n"; got != want {
+		t.Fatalf("source %q, want %q", got, want)
+	}
+	d.Set(d.Source()[8:])
+	if got, want := d.Source(), "zero one two three\n"; got != want {
+		t.Fatalf("source %q, want %q", got, want)
+	}
+	d.Edit(0, len(d.Source()), "")
+	d.Append("end")
+	if got := d.HTML(); got != "<p>end</p>\n" {
+		t.Fatalf("HTML %q", got)
+	}
+}
+
 // TestEditsKeepNoSource checks that what blocks keep of the source they
 // were read from does not hold all of it, and that a document that
 // recycles allocates none for a change.
@@ -109,8 +131,10 @@ func TestEditsKeepNoSource(t *testing.T) {
 			if n := (m1.TotalAlloc - m0.TotalAlloc) / 100; n > uint64(b.Len()/10) {
 				t.Errorf("an edit of %d bytes allocates %d", b.Len(), n)
 			}
-			if d.spare != nil && unsafe.StringData(d.src) == unsafe.SliceData(d.spare) {
-				t.Error("the source is in the memory of the next")
+			at := unsafe.StringData(d.src)
+			edit(0)
+			if unsafe.StringData(d.src) != at {
+				t.Error("an edit moves the source to other memory")
 			}
 		}
 		runtime.KeepAlive(d)
