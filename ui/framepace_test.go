@@ -7,32 +7,32 @@ import (
 	"github.com/egoist/mygo/internal/platform"
 )
 
-// TestFramePaceEmptiesTheQueue plays a display that shows one frame a
-// refresh, in turn, and checks that a frame too many leaves the queue, and
-// that frames then draw halfway to the next refresh.
-func TestFramePaceEmptiesTheQueue(t *testing.T) {
-	const T = time.Second / 60
-	var p framePace
+// paceDisplay plays a display that shows one frame a refresh, in turn,
+// for n refreshes from one frame too many, another coming every stall
+// refreshes (0 for none), and returns how many refreshes p left out and
+// how long the frames waited for the display, by refresh.
+func paceDisplay(p *framePace, n, stall int) (skips int, waits []time.Duration) {
 	start := time.Now()
 	type shown struct{ presented, at time.Time }
 	var queue []shown
 	last := start // when the last frame shows
 	present := func(at time.Time) {
 		// Two refreshes on from the one before it, or after the last.
-		n := at.Sub(start)/T + 2
-		s := start.Add(n * T)
+		s := start.Add((at.Sub(start)/paceT + 2) * paceT)
 		if !s.After(last) {
-			s = last.Add(T)
+			s = last.Add(paceT)
 		}
 		last = s
 		queue = append(queue, shown{at, s})
 	}
-	present(start.Add(T / 3)) // drawn at once, and another at the tick
-	present(start.Add(T / 2))
-	busy, skips := start, 0
-	var waited time.Duration
-	for i := 1; i < 240; i++ {
-		now := start.Add(time.Duration(i) * T)
+	present(start.Add(paceT / 3)) // drawn at once, and another at the tick
+	present(start.Add(paceT / 2))
+	busy := start
+	for i := 1; i < n; i++ {
+		now := start.Add(time.Duration(i) * paceT)
+		if stall > 0 && i%stall == 0 {
+			last = last.Add(paceT) // the display showed none new
+		}
 		if now.Before(busy) {
 			continue
 		}
@@ -42,16 +42,40 @@ func TestFramePaceEmptiesTheQueue(t *testing.T) {
 				seen = s
 			}
 		}
-		hold := p.hold(now, T, seen.presented, seen.at.Sub(seen.presented))
-		if hold > T {
+		hold := p.hold(now, paceT, seen.presented, seen.at.Sub(seen.presented))
+		if hold > paceT {
 			skips++
 		}
 		busy = now.Add(hold)
 		present(busy)
-		waited = last.Sub(busy)
+		waits = append(waits, last.Sub(busy))
 	}
-	if skips != 1 || waited > T*8/5 {
-		t.Errorf("left out %d refreshes, the last frame waited %v; want 1, and 1.5 refreshes", skips, waited)
+	return skips, waits
+}
+
+const paceT = time.Second / 60
+
+// TestFramePaceEmptiesTheQueue checks that a frame too many leaves the
+// queue, and that frames then draw halfway to the next refresh.
+func TestFramePaceEmptiesTheQueue(t *testing.T) {
+	skips, waits := paceDisplay(&framePace{}, 240, 0)
+	if w := waits[len(waits)-1]; skips != 1 || w > paceT*8/5 {
+		t.Errorf("left out %d refreshes, the last frame waited %v; want 1, and 1.5 refreshes", skips, w)
+	}
+}
+
+// TestFramePaceStalls checks that where the machine delays a frame every
+// second, the others still draw halfway and queue for a moment only.
+func TestFramePaceStalls(t *testing.T) {
+	skips, waits := paceDisplay(&framePace{}, 600, 60)
+	long := 0
+	for _, w := range waits {
+		if w > paceT*8/5 {
+			long++
+		}
+	}
+	if skips < 9 || skips > 11 || long > len(waits)/8 {
+		t.Errorf("left out %d refreshes, want one for each of 10; %d of %d frames waited long", skips, long, len(waits))
 	}
 }
 

@@ -26,15 +26,20 @@ type framePace struct {
 	// refresh was last left out, and early until when frames draw at the
 	// refresh, as those drawn later came too late for it.
 	seen, skipped, early time.Time
+	// helped tells that a frame drawn since skipped did not queue, and
+	// often counts the refreshes left out shortly after each other.
+	helped bool
+	often  int
 	// cost is how long the last frame held back took to draw.
 	cost time.Duration
 }
 
 const (
-	// paceAgain is the least time between two refreshes left out: where
-	// that does not help, as frames wait for something else, what moves
-	// must not suffer for it.
-	paceAgain = time.Second
+	// paceAgain is the least time between two refreshes left out, and
+	// paceUnhelped where the last did not help, as frames wait for
+	// something else: what moves must not suffer for it.
+	paceAgain    = 250 * time.Millisecond
+	paceUnhelped = time.Second
 	// paceEarly is how long frames draw at the refresh for once they came
 	// too late.
 	paceEarly = 2 * time.Second
@@ -50,12 +55,24 @@ func (p *framePace) hold(now time.Time, period time.Duration, presented time.Tim
 	if presented.After(p.seen) {
 		p.seen = presented
 		// Drawn at a refresh, a frame shows two later at most.
-		if waited > period*9/4 && now.Sub(presented) < 8*period &&
-			presented.After(p.skipped) && now.Sub(p.skipped) > paceAgain {
-			if !p.skipped.IsZero() && now.Sub(p.skipped) < 2*paceAgain {
-				p.early = now.Add(paceEarly)
+		queued := waited > period*9/4 && now.Sub(presented) < 8*period
+		if !queued && presented.After(p.skipped) {
+			p.helped = true
+		}
+		again := paceAgain
+		if !p.helped {
+			again = paceUnhelped
+		}
+		if since := now.Sub(p.skipped); queued && presented.After(p.skipped) && since > again {
+			// Once in a while, as whatever else the machine does delays
+			// a frame, is nothing: the next do well drawn late.
+			if p.often++; since > 2*paceAgain {
+				p.often = 0
 			}
-			p.skipped = now
+			if !p.skipped.IsZero() && !p.helped && since < 2*paceUnhelped || p.often >= 3 {
+				p.early, p.often = now.Add(paceEarly), 0
+			}
+			p.skipped, p.helped = now, false
 			return period * 3 / 2
 		}
 	}
