@@ -113,7 +113,7 @@
   "menuRename": "重新命名…",
   "menuMoveTo": "移到…",
   "menuRevert": "还原",
-  "menuRevertToSaved": "还原到上次存储的版本",
+  "menuRevertToSaved": "还原到上次保存的版本",
   "menuQuitApp": "退出{app}",
   "menuAbout": "关于{app}",
   "menuHide": "隐藏{app}",
