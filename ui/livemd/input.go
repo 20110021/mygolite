@@ -1,0 +1,596 @@
+package livemd
+
+import (
+	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/rope"
+	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/ui"
+)
+
+// pointer handles the pointer pressing, dragging and releasing on the
+// editor.
+func (ed *editor) pointer(ev ui.PointerEvent) {
+	switch ev.Kind {
+	case ui.PointerPress:
+		ed.press(ev)
+	case ui.PointerMove:
+		ed.drag(ev)
+	case ui.PointerRelease, ui.PointerCancel:
+		ed.release(ev)
+	}
+}
+
+// at returns where ev is in the box the layout gave the editor, from the
+// window's top left: where the editor finds its rows and the text in
+// them, whatever pose a parent shows it with (ev.Window is where the
+// pose shows the pointer).
+func (ed *editor) at(ev ui.PointerEvent) ui.Point {
+	b := ed.el.LayoutBounds()
+	return ui.Point{X: b.X + ev.X, Y: b.Y + ev.Y}
+}
+
+// press puts the caret where the pointer pressed, or selects the word or
+// the line there for a double or triple press.
+func (ed *editor) press(ev ui.PointerEvent) {
+	if ev.Button != 0 {
+		return
+	}
+	ed.sync()
+	ed.commitCompose()
+	p := ed.at(ev)
+	i, aff := ed.hit(p)
+	ed.dragging = true
+	ed.dragAt = p
+	ed.hasDesired = false
+	ed.dragUnit = min(max(ev.Clicks, 1), 3)
+	switch ed.dragUnit {
+	case 1:
+		ed.moveTo(i, aff, ev.Mods&ui.Shift != 0)
+	case 2:
+		a, z := ed.wordAt(i)
+		ed.setSel(a, z, text.Downstream)
+	default:
+		a, z := ed.text.ParagraphRange(i)
+		ed.setSel(a, min(z+1, ed.text.Len()), text.Downstream)
+	}
+	ed.dragStart = [2]int{ed.anchor, ed.caret}
+}
+
+// menuPress puts the caret where a right-click opening the context menu
+// is, at p in the window, unless it is in the selection, as in a
+// TextArea, so that the menu acts there; the editor takes the focus.
+func (ed *editor) menuPress(p ui.Point) {
+	ed.sync()
+	if x, y, ok := ed.el.WindowToLocal(p.X, p.Y); ok {
+		b := ed.el.LayoutBounds()
+		p = ui.Point{X: b.X + x, Y: b.Y + y}
+	}
+	if !ed.el.Focused() {
+		ed.el.Focus()
+	}
+	// Not on the scroll bar, right of the rows.
+	for _, lv := range ed.rows {
+		if lv.el.Valid() {
+			if b := lv.el.LayoutBounds(); p.X >= b.X+b.W {
+				return
+			}
+			break
+		}
+	}
+	i, aff := ed.hit(p)
+	if a, z := ed.selection(); a == z || i < a || i > z {
+		ed.commitCompose()
+		ed.hasDesired = false
+		ed.moveTo(i, aff, false)
+	}
+}
+
+// drag extends the selection as the pointer moves pressed, and scrolls
+// the text while it is past the editor's top or bottom.
+func (ed *editor) drag(ev ui.PointerEvent) {
+	if !ed.dragging {
+		return
+	}
+	ed.dragAt = ed.at(ev)
+	ed.dragTo(ed.dragAt)
+	ed.dragScroll()
+}
+
+// dragTo extends the selection of a drag to the text at p, in the window.
+func (ed *editor) dragTo(p ui.Point) {
+	i, aff := ed.hit(p)
+	switch ed.dragUnit {
+	case 2:
+		s, e := ed.wordAt(i)
+		if i < ed.dragStart[0] {
+			ed.setSel(ed.dragStart[1], s, text.Downstream)
+		} else {
+			ed.setSel(ed.dragStart[0], max(e, ed.dragStart[1]), text.Downstream)
+		}
+	case 3:
+		a, z := ed.text.ParagraphRange(i)
+		if i < ed.dragStart[0] {
+			ed.setSel(ed.dragStart[1], a, text.Downstream)
+		} else {
+			ed.setSel(ed.dragStart[0], min(z+1, ed.text.Len()), text.Downstream)
+		}
+	default:
+		ed.setSel(ed.anchor, i, aff)
+	}
+}
+
+// release ends a drag: the marks at the caret show.
+func (ed *editor) release(ui.PointerEvent) {
+	if ed.dragging {
+		ed.stopDrag()
+		ed.reveal = true
+		ed.refresh()
+	}
+}
+
+// runesOf returns the runes of line p.
+func (ed *editor) runesOf(p int) []rune {
+	s, _ := ed.text.line(p)
+	return []rune(s)
+}
+
+// runeAt returns rune i of the text shown.
+func (ed *editor) runeAt(i int) rune {
+	r, _ := rope.TextOf(ed.text.text).RuneAt(rope.ByteOfRune(ed.text.text, i))
+	return r
+}
+
+// nextWord returns the end of the word after i; prevWord the start of the
+// word before it.
+func (ed *editor) nextWord(i int) int {
+	n, word, prev := ed.text.Len(), false, rune(0)
+	for ; i < n; i++ {
+		r := ed.runeAt(i)
+		if word && text.WordBoundary(prev, r) {
+			break
+		}
+		word, prev = word || text.IsWordRune(r), r
+	}
+	return i
+}
+
+func (ed *editor) prevWord(i int) int {
+	word, next := false, rune(0)
+	for ; i > 0; i-- {
+		r := ed.runeAt(i - 1)
+		if word && text.WordBoundary(r, next) {
+			break
+		}
+		word, next = word || text.IsWordRune(r), r
+	}
+	return i
+}
+
+// wordAt returns the word, or the run of other runes, around i, within its
+// line.
+func (ed *editor) wordAt(i int) (int, int) {
+	n := ed.text.Len()
+	if n == 0 {
+		return 0, 0
+	}
+	i = max(0, min(i, n-1))
+	at := ed.runeAt(i)
+	if at == '\n' {
+		return i, i
+	}
+	a, z := i, i
+	for next := at; a > 0; a-- {
+		r := ed.runeAt(a - 1)
+		if r == '\n' || text.WordBoundary(r, next) {
+			break
+		}
+		next = r
+	}
+	for prev := at; z < n; z++ {
+		r := ed.runeAt(z)
+		if r == '\n' || z > i && text.WordBoundary(prev, r) {
+			break
+		}
+		prev = r
+	}
+	return a, z
+}
+
+// visual returns the caret one grapheme left (dir < 0) or right on
+// screen, and to the next line at the edge of one.
+func (ed *editor) visual(dir int) (int, text.Affinity) {
+	i := ed.caretPara()
+	ps := ed.text.paraStart(i)
+	lv := ed.view(i, ed.layWidth())
+	pos := text.CaretPosition{Index: lv.display(ed.caret - ps), Affinity: ed.affinity}
+	next := lv.t.moveCaret(pos, dir)
+	if next == pos {
+		if dir < 0 {
+			return max(ps-1, 0), text.Downstream
+		}
+		return min(ps+ed.text.paraLen(i)+1, ed.text.Len()), text.Downstream
+	}
+	if dir < 0 {
+		// Past the marks at the place it comes to, which then show, for
+		// the next to go through them.
+		if i := ps + lv.undisplayLast(next.Index); i < ed.caret {
+			return i, next.Affinity
+		}
+	}
+	return ps + lv.undisplay(next.Index), next.Affinity
+}
+
+// layWidth returns the width the rows are laid out at.
+func (ed *editor) layWidth() float32 {
+	if ed.width > 0 {
+		return ed.width
+	}
+	return 600
+}
+
+// lineEdges returns the start and end of the visual line the caret is
+// on.
+func (ed *editor) lineEdges() (int, int) {
+	i := ed.caretPara()
+	ps := ed.text.paraStart(i)
+	lv := ed.view(i, ed.layWidth())
+	s, e, _, _ := lv.t.line(text.CaretPosition{Index: lv.display(ed.caret - ps), Affinity: ed.affinity})
+	s, e = lv.undisplay(s), lv.undisplay(e)
+	n := ed.text.paraLen(i)
+	if e < n && e > s {
+		// Before the space a wrapped line ends with.
+		if r := ed.runeAt(ps + e - 1); r == ' ' || r == '\t' {
+			e--
+		}
+	}
+	return ps + s, ps + min(e, n)
+}
+
+// vertical moves the caret up (lines < 0) or down lines, keeping its x,
+// across lines.
+func (ed *editor) vertical(lines int, extend bool) {
+	if !extend {
+		if a, z := ed.selection(); a != z {
+			edge := z
+			if lines < 0 {
+				edge = a
+			}
+			aff := text.Downstream
+			if edge == ed.caret {
+				aff = ed.affinity
+			}
+			ed.moveTo(edge, aff, false)
+			ed.hasDesired = false
+		}
+	}
+	w := ed.layWidth()
+	i := ed.caretPara()
+	ps := ed.text.paraStart(i)
+	lv := ed.view(i, w)
+	x, _, _ := ed.caretIn(i, lv)
+	if !ed.hasDesired {
+		ed.desiredX, ed.hasDesired = x, true
+	}
+	pos := text.CaretPosition{Index: lv.display(ed.caret - ps), Affinity: ed.affinity}
+	count := ed.text.ParagraphCount()
+	for step := 0; step < abs(lines); step++ {
+		moved := false
+		_, _, ly, lh := lv.t.line(pos)
+		try := ly + lh + 1
+		if lines < 0 {
+			try = ly - 1
+		}
+		if _, th := lv.t.size(); try >= 0 && try < th {
+			np := lv.t.positionAt(ed.desiredX, try)
+			if _, _, ny, _ := lv.t.line(np); ny != ly {
+				pos, moved = np, true
+			}
+		}
+		if moved {
+			continue
+		}
+		switch {
+		case lines < 0 && i > 0:
+			i--
+			lv = ed.view(i, w)
+			_, th := lv.t.size()
+			pos = lv.t.positionAt(ed.desiredX, max(th-1, 0))
+		case lines < 0:
+			pos = text.CaretPosition{}
+			step = abs(lines)
+		case lines > 0 && i+1 < count:
+			i++
+			lv = ed.view(i, w)
+			pos = lv.t.positionAt(ed.desiredX, 0)
+		default:
+			pos = text.CaretPosition{Index: lv.displayLen()}
+			step = abs(lines)
+		}
+	}
+	at := ed.text.paraStart(i) + lv.undisplay(pos.Index)
+	desired := ed.desiredX
+	ed.moveTo(at, pos.Affinity, extend)
+	ed.desiredX, ed.hasDesired = desired, true
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// emacsKeys are the Control keys of macOS text views that act as other
+// keys.
+var emacsKeys = map[ui.Key]ui.Key{ui.KeyB: ui.KeyLeft, ui.KeyF: ui.KeyRight, ui.KeyP: ui.KeyUp, ui.KeyN: ui.KeyDown, ui.KeyH: ui.KeyBackspace, ui.KeyD: ui.KeyDelete}
+
+// key handles a key pressed while the editor has the focus, and reports
+// whether it took it.
+func (ed *editor) key(k ui.KeyEvent) bool {
+	if !ed.el.Focused() {
+		return false
+	}
+	if ed.opts.OnKey != nil && ed.opts.OnKey(k.Key, k.Mods) {
+		return true
+	}
+	ed.sync()
+	took := ed.keyDown(k.Key, k.Mods)
+	ed.sync()
+	return took
+}
+
+func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
+	mac := platform.MacKeys
+	shift := mods&ui.Shift != 0
+	m := mods &^ ui.Shift
+	if mac && m == ui.Ctrl {
+		if to, ok := emacsKeys[key]; ok {
+			key, m = to, 0
+		} else {
+			ps, pe := ed.text.ParagraphRange(ed.caret)
+			switch key {
+			case ui.KeyA:
+				ed.moveTo(ps, text.Downstream, shift)
+				return true
+			case ui.KeyE:
+				ed.moveTo(pe, text.Downstream, shift)
+				return true
+			case ui.KeyK:
+				if ed.opts.ReadOnly {
+					return true
+				}
+				if pe == ed.caret && pe < ed.text.Len() {
+					pe++
+				}
+				ed.deleteRange(ed.caret, pe, false)
+				return true
+			}
+		}
+	}
+	word := (!mac && m == ui.Ctrl) || (mac && m == ui.Alt)
+	if key == ui.KeyV && shift && (m == ui.Cmd || m == ui.Cmd|ui.Alt) {
+		return ed.editCommand("paste")
+	}
+	a, z := ed.selection()
+	n := ed.text.Len()
+	if key != ui.KeyUp && key != ui.KeyDown && key != ui.KeyPageUp && key != ui.KeyPageDown {
+		defer func() { ed.hasDesired = false }()
+	}
+	switch key {
+	case ui.KeyLeft, ui.KeyRight:
+		left := key == ui.KeyLeft
+		ed.commitCompose()
+		switch {
+		case m == ui.Alt && !mac:
+			return false // back and forward
+		case mac && m == ui.Super:
+			s, e := ed.lineEdges()
+			if left {
+				ed.moveTo(s, text.Downstream, shift)
+			} else {
+				ed.moveTo(e, text.Upstream, shift)
+			}
+		case word && left:
+			ed.moveTo(ed.prevWord(ed.caret), text.Downstream, shift)
+		case word:
+			ed.moveTo(ed.nextWord(ed.caret), text.Downstream, shift)
+		case m != 0:
+			return false
+		case a != z && !shift && left:
+			ed.moveTo(a, text.Downstream, false)
+		case a != z && !shift:
+			ed.moveTo(z, text.Downstream, false)
+		case left:
+			i, aff := ed.visual(-1)
+			ed.moveTo(i, aff, shift)
+		default:
+			i, aff := ed.visual(1)
+			ed.moveTo(i, aff, shift)
+		}
+		return true
+	case ui.KeyUp, ui.KeyDown:
+		ed.commitCompose()
+		if mac && m == ui.Super {
+			if key == ui.KeyUp {
+				ed.moveTo(0, text.Downstream, shift)
+			} else {
+				ed.moveTo(n, text.Downstream, shift)
+			}
+			return true
+		}
+		if mac && m == ui.Alt || !mac && m == ui.Ctrl {
+			// By lines.
+			a, z := ed.text.ParagraphRange(ed.caret)
+			switch {
+			case key == ui.KeyUp && ed.caret == a && a > 0:
+				a, _ = ed.text.ParagraphRange(a - 1)
+				ed.moveTo(a, text.Downstream, shift)
+			case key == ui.KeyUp:
+				ed.moveTo(a, text.Downstream, shift)
+			case mac && ed.caret == z && z < n:
+				_, z = ed.text.ParagraphRange(z + 1)
+				ed.moveTo(z, text.Upstream, shift)
+			case mac:
+				ed.moveTo(z, text.Upstream, shift)
+			default:
+				ed.moveTo(min(z+1, n), text.Downstream, shift)
+			}
+			ed.hasDesired = false
+			return true
+		}
+		if m != 0 {
+			return false
+		}
+		d := 1
+		if key == ui.KeyUp {
+			d = -1
+		}
+		ed.vertical(d, shift)
+		return true
+	case ui.KeyPageUp, ui.KeyPageDown:
+		if m != 0 {
+			return false
+		}
+		ed.commitCompose()
+		view := ed.el.LayoutBounds().H
+		lines := max(int(view/(ed.look.size*1.3))-1, 1)
+		if key == ui.KeyPageUp {
+			lines = -lines
+		}
+		ed.vertical(lines, shift)
+		return true
+	case ui.KeyHome, ui.KeyEnd:
+		ed.commitCompose()
+		if m == ui.Ctrl || mac && m == ui.Super {
+			if key == ui.KeyHome {
+				ed.moveTo(0, text.Downstream, shift)
+			} else {
+				ed.moveTo(n, text.Downstream, shift)
+			}
+			return true
+		}
+		if m != 0 {
+			return false
+		}
+		s, e := ed.lineEdges()
+		if key == ui.KeyHome {
+			ed.moveTo(s, text.Downstream, shift)
+		} else {
+			ed.moveTo(e, text.Upstream, shift)
+		}
+		return true
+	case ui.KeyA:
+		if m == ui.Cmd {
+			return ed.editCommand("selectAll")
+		}
+	case ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ, ui.KeyY:
+		if m != ui.Cmd {
+			break
+		}
+		switch key {
+		case ui.KeyC:
+			return ed.editCommand("copy")
+		case ui.KeyX:
+			return ed.editCommand("cut")
+		case ui.KeyV:
+			return ed.editCommand("paste")
+		case ui.KeyZ:
+			if shift {
+				return ed.editCommand("redo")
+			}
+			return ed.editCommand("undo")
+		case ui.KeyY:
+			if !mac {
+				return ed.editCommand("redo")
+			}
+		}
+	}
+	if ed.opts.ReadOnly {
+		return false
+	}
+	ps := ed.text.paraStart(ed.caretPara())
+	switch key {
+	case ui.KeyBackspace:
+		ed.commitCompose()
+		a, z = ed.selection()
+		switch {
+		case a != z:
+			ed.deleteRange(a, z, false)
+		case mac && m == ui.Super:
+			s, _ := ed.lineEdges()
+			ed.deleteRange(s, ed.caret, false)
+		case word:
+			ed.deleteRange(ed.prevWord(ed.caret), ed.caret, false)
+		case m != 0:
+			return false
+		case ed.caret > ps && text.IsCombiningMark(ed.runeAt(ed.caret-1)):
+			ed.deleteRange(ed.caret-1, ed.caret, true)
+		case ed.caret > 0:
+			to, _ := ed.visualFrom(ed.caret, -1)
+			ed.deleteRange(min(to, ed.caret-1), ed.caret, true)
+		}
+		return true
+	case ui.KeyDelete:
+		ed.commitCompose()
+		a, z = ed.selection()
+		switch {
+		case a != z:
+			ed.deleteRange(a, z, false)
+		case word:
+			ed.deleteRange(ed.caret, ed.nextWord(ed.caret), false)
+		case m != 0:
+			return false
+		case ed.caret < n:
+			to, _ := ed.visualFrom(ed.caret, 1)
+			ed.deleteRange(ed.caret, max(to, ed.caret+1), false)
+		}
+		return true
+	case ui.KeyEnter:
+		if m != 0 {
+			return false
+		}
+		ed.commitCompose()
+		ed.insert("\n")
+		return true
+	case ui.KeyTab:
+		if m != 0 || shift {
+			return false
+		}
+		ed.commitCompose()
+		ed.insert("\t")
+		return true
+	}
+	return false
+}
+
+// visualFrom returns the grapheme's edge after i (dir > 0) or before it
+// in logical order: one grapheme, a newline one.
+func (ed *editor) visualFrom(i, dir int) (int, bool) {
+	p := ed.text.paraAt(i)
+	ps := ed.text.paraStart(p)
+	pe := ps + ed.text.paraLen(p)
+	if dir < 0 && i == ps {
+		return max(i-1, 0), true
+	}
+	if dir > 0 && i >= pe {
+		return min(i+1, ed.text.Len()), true
+	}
+	runes := ed.runesOf(p)
+	var b text.Boundaries
+	b.Reset(runes)
+	if dir < 0 {
+		return ps + b.PrevGrapheme(i-ps), true
+	}
+	return ps + b.NextGrapheme(i-ps), true
+}
+
+// menu builds the editor's context menu.
+func (ed *editor) menu(m *ui.Menu) {
+	a, z := ed.selection()
+	ro := ed.opts.ReadOnly
+	m.Item("Cut").Shortcut(ui.Cmd, ui.KeyX).Disabled(ro || a == z).OnClick(func() { ed.editCommand("cut") })
+	m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).Disabled(a == z).OnClick(func() { ed.editCommand("copy") })
+	m.Item("Paste").Shortcut(ui.Cmd, ui.KeyV).Disabled(ro).OnClick(func() { ed.editCommand("paste") })
+	m.Separator()
+	m.Item("Select All").Shortcut(ui.Cmd, ui.KeyA).OnClick(func() { ed.editCommand("selectAll") })
+}

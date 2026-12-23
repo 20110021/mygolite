@@ -1,0 +1,152 @@
+package livemd
+
+import (
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/ui"
+)
+
+// Every edit of the editor goes through its document, as one of its steps
+// of undo. Typing joins the step typing made last, a moment ago; anything
+// else is a step of its own.
+
+// changed tells the app of an edit of the user's.
+func (ed *editor) changed() {
+	if ed.opts.OnChange != nil {
+		ed.opts.OnChange()
+	}
+}
+
+// replace replaces the runes from start to end with s, and puts the caret
+// after it.
+func (ed *editor) replace(start, end int, s string, typing bool) {
+	before := ed.doc.version
+	ed.doc.lock()
+	ed.doc.replace(start, end, s, typing)
+	ed.doc.unlock()
+	ed.affinity = text.Downstream
+	ed.hasDesired = false
+	ed.reveal = true
+	ed.sync()
+	if ed.doc.version != before {
+		ed.changed()
+	}
+}
+
+// insert replaces the selection with s, as typing does.
+func (ed *editor) insert(s string) {
+	if ed.opts.ReadOnly {
+		return
+	}
+	s = normalizeNewlines(s)
+	a, z := ed.selection()
+	ed.replace(a, z, s, a == z && utf8.RuneCountInString(s) == 1 && s != "\n")
+}
+
+// deleteRange deletes the runes from a to z.
+func (ed *editor) deleteRange(a, z int, typing bool) {
+	if a != z && !ed.opts.ReadOnly {
+		ed.replace(min(a, z), max(a, z), "", typing)
+	}
+}
+
+// commitCompose puts the composition into the text, as part of the step of
+// undo its start made, if it made one, and ends the input method's edit.
+func (ed *editor) commitCompose() {
+	if ed.compose != "" {
+		s := ed.compose
+		ed.setCompose("", 0)
+		ed.imeReplace(ed.caret, ed.caret, s)
+	}
+	ed.composeSelected = ui.TextInputRange{}
+	ed.imeEdit, ed.imeStep = false, false
+}
+
+// endCompose drops the composition.
+func (ed *editor) endCompose() {
+	ed.imeEdit, ed.imeStep = false, false
+	if ed.compose != "" {
+		ed.dropCompose()
+		ed.refresh()
+	}
+}
+
+// editCommand performs an edit command of a menu or a shortcut.
+func (ed *editor) editCommand(name string) bool {
+	if !ed.canCommand(name) {
+		// A key of the editor's all the same, that does nothing now.
+		return known(name)
+	}
+	ed.commitCompose()
+	a, z := ed.selection()
+	switch name {
+	case "copy":
+		ed.c.Clipboard().SetText(ed.text.Slice(a, z).String())
+	case "cut":
+		ed.c.Clipboard().SetText(ed.text.Slice(a, z).String())
+		ed.deleteRange(a, z, false)
+	case "delete":
+		ed.deleteRange(a, z, false)
+	case "paste", "pasteAndMatchStyle":
+		if s := ed.c.Clipboard().Text(); s != "" {
+			ed.replace(a, z, normalizeNewlines(s), false)
+		}
+	case "selectAll":
+		ed.setSel(0, ed.text.Len(), text.Downstream)
+	case "undo", "redo":
+		before := ed.doc.version
+		if name == "redo" {
+			ed.doc.Redo()
+		} else {
+			ed.doc.Undo()
+		}
+		ed.sync()
+		if ed.doc.version != before {
+			ed.changed()
+		}
+	}
+	return true
+}
+
+func known(name string) bool {
+	switch name {
+	case "copy", "cut", "delete", "paste", "pasteAndMatchStyle", "selectAll", "undo", "redo":
+		return true
+	}
+	return false
+}
+
+// canCommand reports whether an edit command acts now.
+func (ed *editor) canCommand(name string) bool {
+	switch name {
+	case "copy":
+		return ed.anchor != ed.caret
+	case "selectAll":
+		return true
+	}
+	if ed.opts.ReadOnly {
+		return false
+	}
+	switch name {
+	case "cut", "delete":
+		return ed.anchor != ed.caret
+	case "paste", "pasteAndMatchStyle":
+		return true
+	case "undo":
+		return ed.compose != "" || len(ed.doc.undo) > 0
+	case "redo":
+		return len(ed.doc.redo) > 0
+	}
+	return false
+}
+
+// Command takes a command of the Edit menu, as ui.TextClient's commander:
+// it reports whether it acts now, and does it when run is set.
+func (ed *editor) Command(name string, run bool) bool {
+	ed.sync()
+	if !run {
+		return ed.canCommand(name)
+	}
+	return ed.canCommand(name) && ed.editCommand(name)
+}

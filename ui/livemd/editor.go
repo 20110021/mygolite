@@ -1,0 +1,536 @@
+package livemd
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// Options configure an Editor.
+type Options struct {
+	// Label names the editor to assistive technology; "Markdown" when
+	// empty.
+	Label string
+	// Placeholder shows while the text is empty.
+	Placeholder string
+	// Font is the family of the text, FontSize its size and LineHeight
+	// the height of its lines in ems: what they leave zero takes the
+	// window theme's font and size.
+	Font       string
+	FontSize   float32
+	LineHeight float32
+	// MaxWidth is the most the lines take, centered in the editor; 0 is
+	// all of it. PaddingX is the least room left and right of them, and
+	// PaddingY that above and below the text.
+	MaxWidth           float32
+	PaddingX, PaddingY float32
+	// ReadOnly shows the text without letting the user change it.
+	ReadOnly bool
+	// Theme sets how the text looks.
+	Theme Theme
+	// OnChange runs after each edit the user makes in the editor, not
+	// those the app makes through the document.
+	OnChange func()
+	// OnKey is asked about a key pressed in the editor before the editor
+	// acts on it: true takes the key.
+	OnKey func(key ui.Key, mods ui.Modifiers) bool
+}
+
+// editor is the state of an Editor: the text it shows, which follows its
+// document, the layouts of the lines it showed and moved through, an input
+// method's composition, and what the pointer does.
+type editor struct {
+	doc  *Document
+	opts Options
+	c    *ui.Context
+	ts   *text.System
+	list *ui.ListElement[uint64, uint64]
+	el   ui.Element
+
+	look    look
+	lookGen uint32
+	theme   *ui.Theme
+
+	// text is the text shown, of the document's version. ids name its
+	// lines, in order, and are the rows of the list; where finds a line
+	// by its id.
+	text       source
+	version    uint64
+	selVersion uint64
+	ids        []uint64
+	lastID     uint64
+	items      *ui.Signal[[]uint64]
+	where      map[uint64]int
+	// views are those of the lines laid out, and rows those of the lines
+	// whose rows are made, by id.
+	views map[uint64]*lineView
+	rows  map[uint64]*lineView
+	width float32 // the rows'
+
+	// The selection, as the document has it, and the caret's edge where
+	// two places are one offset; the x Up and Down keep.
+	anchor, caret int
+	affinity      text.Affinity
+	desiredX      float32
+	hasDesired    bool
+	focused       bool
+	reveal        bool // scroll the caret into view
+	// revealHeld keeps the caret where the list holds it rather than
+	// revealing it, after an edit that set the selection.
+	revealHeld bool
+	// revealAt is the byte of the source whose constructs show their
+	// marks: the caret's, or -1 without the focus. It stays while a drag
+	// selects, so that the text does not move under the pointer.
+	revealAt int
+
+	// An input method's composition at the caret, its caret composeCaret
+	// runes in, and composeSelected what it selects in it, in UTF-16
+	// units; composeShown is it as the line shows it, its newlines spaces.
+	// imeEdit says an input method's edit is under way, from its first
+	// marked text to its commit, which imeStep says made a step of undo
+	// that the rest of it joins: a selection it replaced (ime.go).
+	compose         string
+	composeShown    string
+	composeCaret    int
+	composeSelected ui.TextInputRange
+	imeEdit         bool
+	imeStep         bool
+
+	// A drag selecting by runes, words or lines, from where it started.
+	dragging  bool
+	dragUnit  int
+	dragStart [2]int
+
+	// The caret's blink: blinkOn says it shows, blinkCancel stops the
+	// timer of the next turn, blinkSince is when it started blinking;
+	// active says the window is drawn active.
+	blinkOn     bool
+	blinkCancel func()
+	blinkSince  time.Time
+	active      ui.Reader[bool]
+
+	// While a drag holds the pointer past the editor's top or bottom, the
+	// text scrolls: dragAt is where the pointer is, and scrollCancel
+	// stops the timer of the next step.
+	dragAt       ui.Point
+	dragLast     time.Time
+	scrollCancel func()
+
+	// stats counts the lines laid out and painted, for tests.
+	stats struct{ laid, painted int }
+}
+
+var (
+	editorStyle = style.Of(style.Overflow(style.Scroll), style.Grow(1), style.Padding(0), style.Cursor(style.CursorText), style.MinHeight(40))
+	rowStyle    = style.Of(style.Direction(style.Vertical), style.Align(style.Stretch), style.Padding(0))
+)
+
+// madeEditor is told of each editor made, in tests.
+var madeEditor func(ed *editor)
+
+// Editor returns an editor of doc. It has no background or border of its
+// own, grows to the room its parent leaves, and scrolls.
+func Editor(doc *Document, options ...Options) ui.Element {
+	if doc == nil {
+		panic("livemd: Editor requires a non-nil Document")
+	}
+	c := ui.Current()
+	ed := &editor{doc: doc, c: c, ts: c.TextSystem(), views: map[uint64]*lineView{}, rows: map[uint64]*lineView{}, revealAt: -1}
+	if len(options) > 0 {
+		ed.opts = options[0]
+	}
+	ui.Untrack(ed.setLook) // and again as lines are measured
+	doc.lock()
+	doc.unlock()
+	ed.text, ed.version, ed.selVersion = doc.text, doc.version, doc.selVersion
+	ed.anchor, ed.caret = doc.anchor, doc.caret
+	ed.ids = ed.newIDs(ed.text.ParagraphCount())
+	ed.items = ui.NewSignalFunc(ed.ids, func(a, b []uint64) bool { return false }).OwnedWrite() // synced as the document changes
+	ed.list = ui.List(ed.items, func(id uint64) uint64 { return id }, ed.mount).
+		EstimatedRowHeight(ed.look.size * max(ed.look.lineH, 1.4)).RowStyle(rowStyle).
+		HoldRow(ed.heldLine).
+		OnWidth(func(w float32) {
+			if w > 0 {
+				ed.width = w
+			}
+		})
+	el := ed.list.Element
+	ed.el = el
+	el.BaseStyle(style.Of(editorStyle, style.Padding(ed.opts.PaddingY, 0)))
+	label := ed.opts.Label
+	if label == "" {
+		label = "Markdown"
+	}
+	el.Role(ui.RoleTextField).Label(label).Access(ed.access)
+	// A read-only editor is a client too, which input methods leave
+	// (ReadOnly), for the Edit menu's Copy and Select All.
+	el.TextInputClient(ed)
+	ed.active = c.WindowActive()
+	el.Focusable().OnKey(ed.key).OnPointer(ed.pointer).OnFocus(func(on bool) {
+		ed.focused = on
+		if !on {
+			ed.stopDrag()
+			ed.endCompose()
+		}
+		ed.restartBlink()
+		ed.refresh()
+	})
+	el.ContextMenu(ed.menu)
+	el.OnMenuPress(ed.menuPress)
+	if madeEditor != nil {
+		madeEditor(ed)
+	}
+	// The editor follows its document.
+	ui.Effect(func() {
+		doc.track()
+		ui.Untrack(func() struct{} { ed.sync(); return struct{}{} })
+	})
+	// The caret shows while the window is drawn active.
+	ui.Watch(ed.active.Get, func(bool, bool) {
+		ed.restartBlink()
+		ed.refresh()
+	})
+	ui.OnCleanup(func() {
+		ed.stopBlink()
+		ed.stopDrag()
+	})
+	return el
+}
+
+// heldLine returns the caret's line and the top of its visual line in its
+// row, which the list keeps still as lines above it change height while
+// the editor has the focus.
+func (ed *editor) heldLine() (int, float32, bool) {
+	if !ed.focused || ed.text.Len() < ed.caret {
+		return 0, 0, false
+	}
+	i := ed.caretPara()
+	lv := ed.rows[ed.ids[i]]
+	if lv == nil || lv.t == nil {
+		return i, 0, true
+	}
+	_, y, _ := ed.caretIn(i, lv)
+	return i, lv.above + y, true
+}
+
+// setLook sets how the text looks, from the editor's options and the
+// window's theme, and reports whether it changed.
+func (ed *editor) setLook() bool {
+	t := ed.c.Theme()
+	if t == ed.theme && ed.lookGen != 0 {
+		return false
+	}
+	ed.theme = t
+	lk := look{Theme: ed.opts.Theme.resolve(), family: ed.opts.Font, size: ed.opts.FontSize, lineH: ed.opts.LineHeight}
+	if lk.family == "" {
+		lk.family = t.Font
+	}
+	if lk.size <= 0 {
+		lk.size = t.FontSize
+	}
+	if lk.size <= 0 {
+		lk.size = 14
+	}
+	if ed.lookGen != 0 && lk == ed.look {
+		return false
+	}
+	ed.look = lk
+	ed.lookGen++
+	return true
+}
+
+// newIDs returns n ids no line has had.
+func (ed *editor) newIDs(n int) []uint64 {
+	ids := make([]uint64, n)
+	for i := range ids {
+		ed.lastID++
+		ids[i] = ed.lastID
+	}
+	return ids
+}
+
+// index returns the index of the line of id in the text shown.
+func (ed *editor) index(id uint64) (int, bool) {
+	if ed.where == nil {
+		ed.where = make(map[uint64]int, len(ed.ids))
+		for i, x := range ed.ids {
+			ed.where[x] = i
+		}
+	}
+	i, ok := ed.where[id]
+	return i, ok
+}
+
+// mount makes the row of a line, as it comes into view.
+func (ed *editor) mount(id uint64, r ui.ListRow) {
+	el := r.Element()
+	lv := ed.views[id]
+	if lv == nil {
+		lv = &lineView{id: id, shown: paintKey{caret: -1}}
+		ed.views[id] = lv
+	}
+	lv.el = el
+	ed.rows[id] = lv
+	ui.OnCleanup(func() {
+		if ed.rows[id] == lv {
+			delete(ed.rows, id)
+			delete(ed.views, id)
+		}
+		lv.el = ui.Element{}
+	})
+	el.Measure(func(maxW, maxH float32) (float32, float32) { return ed.measure(id, maxW) })
+	el.Draw(func(p *ui.Painter, r ui.Rect) { ed.draw(id, p, r) })
+}
+
+// measure lays line id out at width, and returns its size.
+func (ed *editor) measure(id uint64, width float32) (float32, float32) {
+	ed.setLook()
+	if width < 1e29 {
+		ed.width = width
+	}
+	i, ok := ed.index(id)
+	if !ok {
+		return width, 0
+	}
+	return width, ed.view(i, width).h
+}
+
+// sync gets the editor in step with its document: the rows of the lines
+// that came or went, the layouts of those that read otherwise, and what
+// the selection paints.
+func (ed *editor) sync() {
+	d := ed.doc
+	edited := d.version != ed.version
+	if edited {
+		old := ed.text
+		c, ok := d.since(ed.version)
+		ed.text, ed.version = d.text, d.version
+		if !ok {
+			ed.setIDs(ed.newIDs(ed.text.ParagraphCount()))
+		} else {
+			ed.moveIDs(old, c)
+		}
+		if ed.compose != "" && ed.caret > ed.text.Len() {
+			ed.dropCompose()
+		}
+	}
+	if edited || d.anchor != ed.anchor || d.caret != ed.caret {
+		// Typing and moves show the caret a whole blink.
+		ed.restartBlink()
+	}
+	ed.anchor, ed.caret = d.anchor, d.caret
+	if d.selVersion != ed.selVersion {
+		// The app set the selection.
+		ed.selVersion = d.selVersion
+		ed.affinity = text.Downstream
+		ed.hasDesired = false
+		ed.dropCompose()
+		ed.reveal = true
+		// With an edit, as undo's, the list holds the caret's line as the
+		// text changes around it.
+		ed.revealHeld = edited
+	}
+	ed.refresh()
+}
+
+func (ed *editor) setIDs(ids []uint64) {
+	ed.ids, ed.where = ids, nil
+	ed.items.Set(ids)
+}
+
+// moveIDs keeps the ids of the lines c, made to the text old, left.
+func (ed *editor) moveIDs(old source, c change) {
+	a := old.paraAt(c.start)
+	oldLines, newLines := old.paraAt(c.oldEnd)-a+1, ed.text.paraAt(c.newEnd)-a+1
+	if oldLines == newLines {
+		return
+	}
+	// The first line keeps its id, but where whole lines came or went
+	// before the last one, that keeps its.
+	at := a + 1
+	if c.start == old.paraStart(a) && c.oldEnd == old.paraStart(a+oldLines-1) && c.newEnd == ed.text.paraStart(a+newLines-1) {
+		at = a
+	}
+	gone, come := oldLines-1, newLines-1
+	ids := make([]uint64, 0, len(ed.ids)+come-gone)
+	ids = append(ids, ed.ids[:at]...)
+	ids = append(ids, ed.newIDs(come)...)
+	ed.setIDs(append(ids, ed.ids[at+gone:]...))
+}
+
+// setRevealAt has the marks at the caret show.
+func (ed *editor) setRevealAt() {
+	switch {
+	case !ed.focused || ed.opts.ReadOnly:
+		ed.revealAt = -1
+	case !ed.dragging:
+		ed.revealAt = ed.text.byteOf(ed.caret)
+	}
+}
+
+// refresh lays out anew the rows that read otherwise, paints those whose
+// selection, caret or focus changed, and scrolls the caret into view when
+// asked.
+func (ed *editor) refresh() {
+	ed.setRevealAt()
+	for id, lv := range ed.rows {
+		if lv.t == nil || !lv.el.Valid() {
+			continue
+		}
+		i, ok := ed.index(id)
+		if !ok {
+			continue
+		}
+		if ed.keyOf(lv, i, lv.key.width) != lv.key {
+			lv.el.Relayout()
+			continue
+		}
+		if ed.paintKeyOf(i, lv) != lv.shown {
+			lv.el.Repaint()
+		}
+	}
+	if ed.reveal && ed.width > 0 {
+		ed.reveal = false
+		i := ed.caretPara()
+		// Whether the list holds the caret's line, where the last frame
+		// showed it.
+		held := ed.revealHeld && ed.caretHeld(i)
+		ed.revealHeld = false
+		if lv := ed.view(i, ed.width); !held {
+			_, cy, ch := ed.caretIn(i, lv)
+			ed.list.Reveal(i, lv.above+cy, max(ch, 1))
+		}
+	}
+	// Views kept for the keys, of lines out of view, go now and then.
+	if len(ed.views) > 2*len(ed.rows)+64 {
+		for id, lv := range ed.views {
+			if ed.rows[id] != lv {
+				delete(ed.views, id)
+			}
+		}
+	}
+}
+
+// caretHeld reports whether the caret's line, in line i, showed in view in
+// the last frame, for the list to hold it.
+func (ed *editor) caretHeld(i int) bool {
+	lv := ed.rows[ed.ids[i]]
+	if !ed.focused || lv == nil || !lv.el.Valid() || lv.t == nil {
+		return false
+	}
+	b, eb := lv.el.LayoutBounds(), ed.el.LayoutBounds()
+	_, y, h := ed.caretIn(i, lv)
+	top := b.Y + lv.above + y
+	return top >= eb.Y && top+h <= eb.Y+eb.H
+}
+
+// selection returns the selection, from its start to its end.
+func (ed *editor) selection() (int, int) {
+	return min(ed.anchor, ed.caret), max(ed.anchor, ed.caret)
+}
+
+// caretPara returns the line of the caret.
+func (ed *editor) caretPara() int { return ed.text.paraAt(ed.caret) }
+
+// caretIn returns where the caret is in line i's text: in what is
+// composed, at the composition's caret.
+func (ed *editor) caretIn(i int, lv *lineView) (x, y, h float32) {
+	d := lv.display(ed.caret - ed.text.paraStart(i))
+	if lv.key.compose != "" {
+		d += min(ed.composeCaret, len([]rune(lv.key.compose)))
+	}
+	return ed.caretAt(lv, d, ed.affinity)
+}
+
+// caretAt returns the caret at display rune d of a line.
+func (ed *editor) caretAt(lv *lineView, d int, aff text.Affinity) (x, y, h float32) {
+	x, y, h = lv.t.caretAt(text.CaretPosition{Index: d, Affinity: aff})
+	if h <= 0 {
+		_, _, h = ed.ts.Metrics(ed.look.lineStyle(lv.info.heading))
+	}
+	return x, y, h
+}
+
+// hit returns the place in the text at p, in the window.
+func (ed *editor) hit(p ui.Point) (int, text.Affinity) {
+	i, d, aff, ok := ed.hitShown(p)
+	if !ok {
+		return 0, text.Downstream
+	}
+	return ed.text.paraStart(i) + ed.views[ed.ids[i]].undisplay(d), aff
+}
+
+// hitShown returns the line at p, in the window, and the place in the
+// runes it shows there.
+func (ed *editor) hitShown(p ui.Point) (int, int, text.Affinity, bool) {
+	// The row at p, or the nearest above or below it.
+	var best *lineView
+	var box ui.Rect
+	far := float32(0)
+	for _, lv := range ed.rows {
+		if !lv.el.Valid() {
+			continue
+		}
+		b := lv.el.LayoutBounds()
+		d := max(b.Y-p.Y, p.Y-(b.Y+b.H), 0)
+		if best == nil || d < far || d == far && b.Y > box.Y {
+			best, box, far = lv, b, d
+		}
+	}
+	if best == nil {
+		return 0, 0, text.Downstream, false
+	}
+	i, ok := ed.index(best.id)
+	if !ok {
+		return 0, 0, text.Downstream, false
+	}
+	if best.t == nil {
+		ed.view(i, box.W)
+	}
+	y := min(max(p.Y-box.Y-best.above, 0), max(best.h-best.above-1, 0))
+	pos := best.t.positionAt(p.X-box.X-best.left, y)
+	return i, pos.Index, pos.Affinity, true
+}
+
+// setSel selects from anchor to caret, as the user did.
+func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
+	d := ed.doc
+	n := ed.text.Len()
+	anchor, caret = max(0, min(anchor, n)), max(0, min(caret, n))
+	d.lock()
+	if d.anchor != anchor || d.caret != caret {
+		d.anchor, d.caret = anchor, caret
+		d.coalesce = false
+	}
+	d.unlock()
+	ed.anchor, ed.caret, ed.affinity = anchor, caret, affinity
+	ed.reveal = true
+	ed.restartBlink()
+	ed.refresh()
+}
+
+// moveTo puts the caret at i, extending the selection or not.
+func (ed *editor) moveTo(i int, affinity text.Affinity, extend bool) {
+	anchor := i
+	if extend {
+		anchor = ed.anchor
+	}
+	ed.setSel(anchor, i, affinity)
+}
+
+// access tells assistive technology the editor's text and selection.
+func (ed *editor) access(n *platform.AccessNode) {
+	ed.sync()
+	n.Value = ed.text.String()
+	n.SelStart, n.SelEnd = ed.selection()
+	n.States |= platform.AccessMultiline
+	if ed.opts.ReadOnly {
+		n.States |= platform.AccessReadOnly
+	}
+	if ed.text.Len() == 0 {
+		n.Placeholder = ed.opts.Placeholder
+	}
+}

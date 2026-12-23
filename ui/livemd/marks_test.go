@@ -1,0 +1,149 @@
+package livemd
+
+import (
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// render writes how the lines of src read with the marks hidden, and what
+// is strong, emphasized and code between <s>, <e> and <c>.
+func render(src string) string {
+	t := newSource(src)
+	md := parser.New(parser.Default | parser.ExtFrontmatter)
+	md.Set(src)
+	var lines []string
+	for p := range t.ParagraphCount() {
+		s, at := t.line(p)
+		info := readLine(md, s, at)
+		var b strings.Builder
+		if info.heading > 0 {
+			b.WriteString(strings.Repeat("h", info.heading) + ":")
+		}
+		runes, from := []rune(s), 0
+		for _, seg := range info.segments {
+			piece := string(runes[from:seg.end])
+			from = seg.end
+			if seg.hides(revealed{-1, -1, -1}) {
+				continue
+			}
+			for _, x := range []struct {
+				l looks
+				s string
+			}{{code, "c"}, {emphasis, "e"}, {strong, "s"}} {
+				if seg.look&x.l != 0 {
+					piece = "<" + x.s + ">" + piece + "</" + x.s + ">"
+				}
+			}
+			b.WriteString(piece)
+		}
+		lines = append(lines, b.String())
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestReadLine(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{"", ""},
+		{"普通文字", "普通文字"},
+		{"前**粗体**后", "前<s>粗体</s>后"},
+		{"*斜*和_a_", "<e>斜</e>和_a_"},
+		{"a _b_ __c__", "a <e>b</e> <s>c</s>"},
+		{"`code` ``a`b``", "<c>code</c> <c>a`b</c>"},
+		{"***x***", "<s><e>x</e></s>"},
+		{"**a *b* c**", "<s>a </s><s><e>b</e></s><s> c</s>"},
+		{"**a `b`**", "<s>a </s><s><c>b</c></s>"},
+		{"未闭合 **粗", "未闭合 **粗"},
+		{`\*不是\*`, `\*不是\*`},
+		{"# 标题", "h:标题"},
+		{"### 标题 ###", "hhh:标题"},
+		{"# a **b**", "h:a <s>b</s>"},
+		{"#不是标题", "#不是标题"},
+		{"#", "h:"},
+		{"标题\n===\n正文", "h:标题\n===\n正文"},
+		{"#标题\n---", "hh:#标题\n---"},
+		{"**跨\n行**", "<s>跨</s>\n<s>行</s>"},
+		{"```\n**a**\n# b\n```", "```\n**a**\n# b\n```"},
+		{"    **a**", "    **a**"},
+		{"- **a**\n- # b", "- <s>a</s>\n- h"[:len("- <s>a</s>\n")] + "h:- b"},
+		{"> *a*\n> # b", "> <e>a</e>\nh:> b"},
+		{"| **a** | b |\n|---|---|\n| `c` | d |", "| <s>a</s> | b |\n|---|---|\n| <c>c</c> | d |"},
+		{"[**a**](u) ~~*b*~~", "[<s>a</s>](u) ~~<e>b</e>~~"},
+		{"---\ntitle: **x**\n---\n\n*a*", "---\ntitle: **x**\n---\n\n<e>a</e>"},
+		{"a\rb\n**c**\r\nd", "ab\n<s>c</s>\nd"},
+	} {
+		if got := render(c.src); got != c.want {
+			t.Errorf("%q\n got %q\nwant %q", c.src, got, c.want)
+		}
+	}
+}
+
+// Whatever the text, the segments cover each line in order, hide nothing
+// but marks, and an edited document reads as one parsed whole.
+func TestReadLineRandom(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	parts := []string{"*", "**", "***", "_", "__", "`", "``", "#", "# ", "## ", " ", "  ", "\n", "\n\n", "字", "文字", "a", "b c", "> ", "- ", "1. ", "```\n", "===\n", "---\n", "|", "[", "](x)", "~~", "\\", "\r", "\t", "<b>", "&amp;", "$", "😀"}
+	gen := func(n int) string {
+		var b strings.Builder
+		for range n {
+			b.WriteString(parts[rng.IntN(len(parts))])
+		}
+		return b.String()
+	}
+	for range 4000 {
+		d := NewDocument(gen(1 + rng.IntN(25)))
+		d.parsed()
+		for range 4 {
+			a := rng.IntN(d.Len() + 1)
+			d.Replace(a, a+rng.IntN(d.Len()-a+1)/2, gen(rng.IntN(5)))
+			src := d.text.String()
+			whole := parser.New(parser.Default | parser.ExtFrontmatter)
+			whole.Set(src)
+			for p := range d.text.ParagraphCount() {
+				s, at := d.text.line(p)
+				info := readLine(d.parsed(), s, at)
+				if want := readLine(whole, s, at); !info.same(want) {
+					t.Fatalf("%q line %d edited reads %+v, whole %+v", src, p, info.segments, want.segments)
+				}
+				runes, from := []rune(s), 0
+				if info.runes != len(runes) {
+					t.Fatalf("%q line %d has %d runes, not %d", src, p, info.runes, len(runes))
+				}
+				for _, seg := range info.segments {
+					if seg.end <= from {
+						t.Fatalf("%q line %d: %+v", src, p, info.segments)
+					}
+					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && strings.Trim(cut, "*_`# \t\r") != "" {
+						t.Fatalf("%q line %d hides %q", src, p, cut)
+					}
+					from = seg.end
+				}
+				if from != len(runes) {
+					t.Fatalf("%q line %d: segments end at %d of %d", src, p, from, len(runes))
+				}
+			}
+		}
+	}
+}
+
+func TestSetextUnderlineIsFaint(t *testing.T) {
+	d := NewDocument("a\n===\n\n===\n\n---")
+	for p, want := range []role{content, faint, content, content, content, content} {
+		s, at := d.text.line(p)
+		if info := readLine(d.parsed(), s, at); s != "" && info.segments[0].role != want {
+			t.Errorf("line %d, %q: role %d, want %d", p, s, info.segments[0].role, want)
+		}
+	}
+}
+
+func BenchmarkReadLine(b *testing.B) {
+	d := NewDocument(book(1_000_000))
+	p := d.text.ParagraphCount() / 2 &^ 1
+	s, at := d.text.line(p)
+	md := d.parsed()
+	for b.Loop() {
+		readLine(md, s, at)
+	}
+}

@@ -1,0 +1,307 @@
+package livemd
+
+import (
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/ui"
+)
+
+// A line of the source is laid out on its own, as its row of the editor's
+// list is measured and painted, and its layout is kept until what it was
+// made of changes: how the line reads, which of its marks show, the
+// composition in it, the width, or the look.
+//
+// Offsets in a layout are display runes: the line's runes without the
+// marks that are hidden, and with what an input method composes at the
+// caret. lineView.display and undisplay go from one to the other.
+
+// lineText is a line laid out: one text layout, or a long line's chunks.
+type lineText interface {
+	size() (w, h float32)
+	caretAt(p text.CaretPosition) (x, y, h float32)
+	positionAt(x, y float32) text.CaretPosition
+	moveCaret(p text.CaretPosition, dir int) text.CaretPosition
+	selection(a, b int) []text.Rect
+	// line returns the runes of the visual line the caret p is on, and
+	// its top and height.
+	line(p text.CaretPosition) (start, end int, y, h float32)
+	// each calls fn with each layout and where it is, and its first rune
+	// in the line.
+	each(fn func(l *text.Layout, x, y float32, r0 int))
+}
+
+// plainText is a line that is one layout.
+type plainText struct{ l *text.Layout }
+
+func (t plainText) size() (float32, float32) { return t.l.Width, t.l.Height }
+func (t plainText) caretAt(p text.CaretPosition) (float32, float32, float32) {
+	return t.l.CaretAt(p)
+}
+func (t plainText) positionAt(x, y float32) text.CaretPosition { return t.l.PositionAt(x, y) }
+func (t plainText) moveCaret(p text.CaretPosition, dir int) text.CaretPosition {
+	return t.l.MoveCaret(p, dir)
+}
+func (t plainText) selection(a, b int) []text.Rect { return t.l.Selection(a, b) }
+func (t plainText) line(p text.CaretPosition) (int, int, float32, float32) {
+	if len(t.l.Lines) == 0 {
+		_, y, h := t.l.CaretAt(p)
+		return 0, 0, y, h
+	}
+	ln := &t.l.Lines[max(0, min(t.l.CaretLine(p), len(t.l.Lines)-1))]
+	return ln.Start, ln.End, ln.Y, ln.Height
+}
+func (t plainText) each(fn func(l *text.Layout, x, y float32, r0 int)) { fn(t.l, 0, 0, 0) }
+
+// lineView is what the editor keeps of a line while its row shows, or
+// while the keys move through it: how it reads, and its layout.
+type lineView struct {
+	id uint64
+	el ui.Element // the row's, while it is made
+	// info is how the line reads, as of version.
+	info    *lineInfo
+	version uint64
+	// key is what the layout t was made of, and runs how it paints.
+	key  layKey
+	t    lineText
+	runs []run
+	// hidden are the runes of the line that do not show, in order.
+	hidden []hiddenRunes
+	// The line is h high, its text's box at (left, above).
+	above, left, h float32
+	shown          paintKey
+}
+
+// hiddenRunes are runes from start to end of a line that do not show. A
+// place on screen between what they are between is before them, or after
+// them for those that start a line, as a heading's prefix.
+type hiddenRunes struct {
+	start, end int
+	after      bool
+}
+
+// layKey is what a line's layout is made of.
+type layKey struct {
+	info      *lineInfo
+	revealed  revealed
+	compose   string
+	composeAt int
+	width     float32
+	gen       uint32
+	first     bool
+}
+
+// paintKey is what a row painted of the selection and the caret.
+type paintKey struct {
+	selA, selB int
+	caret      int
+	nl, dim    bool
+}
+
+// composed returns where the composition is in display runes, and its
+// length, 0 without one.
+func (lv *lineView) composed() (int, int) {
+	if lv.key.compose == "" {
+		return 0, 0
+	}
+	return lv.key.composeAt - lv.hiddenBefore(lv.key.composeAt), utf8.RuneCountInString(lv.key.compose)
+}
+
+// hiddenBefore returns how many of the runes before rune i do not show.
+func (lv *lineView) hiddenBefore(i int) int {
+	n := 0
+	for _, h := range lv.hidden {
+		if h.start >= i {
+			break
+		}
+		n += min(i, h.end) - h.start
+	}
+	return n
+}
+
+// display returns where rune i of the line is among those that show.
+func (lv *lineView) display(i int) int {
+	d := i - lv.hiddenBefore(i)
+	if lv.key.compose != "" && i > lv.key.composeAt {
+		_, n := lv.composed()
+		d += n
+	}
+	return d
+}
+
+// undisplay returns the rune of the line that shows at display rune d.
+func (lv *lineView) undisplay(d int) int {
+	if d >= lv.displayLen() {
+		return lv.info.runes
+	}
+	if at, n := lv.composed(); n > 0 && d > at {
+		if d <= at+n {
+			return lv.key.composeAt
+		}
+		d -= n
+	}
+	for _, h := range lv.hidden {
+		if h.start > d || h.start == d && !h.after {
+			break
+		}
+		d += h.end - h.start
+	}
+	return d
+}
+
+// undisplayLast is undisplay after what is hidden at d rather than before
+// it.
+func (lv *lineView) undisplayLast(d int) int {
+	i := lv.undisplay(d)
+	for _, h := range lv.hidden {
+		if h.start == i {
+			i = h.end
+		}
+	}
+	return i
+}
+
+// displayLen returns how many runes the line shows.
+func (lv *lineView) displayLen() int {
+	_, n := lv.composed()
+	return lv.info.runes - lv.hiddenBefore(lv.info.runes) + n
+}
+
+// runAt returns how display rune i paints.
+func (lv *lineView) runAt(i int) *run {
+	k := sort.Search(len(lv.runs), func(k int) bool { return lv.runs[k].end > i })
+	if k >= len(lv.runs) {
+		return nil
+	}
+	return &lv.runs[k]
+}
+
+// view returns the view of line p of the text shown, laid out at width.
+func (ed *editor) view(p int, width float32) *lineView {
+	id := ed.ids[p]
+	lv := ed.views[id]
+	if lv == nil {
+		lv = &lineView{id: id, shown: paintKey{caret: -1}}
+		ed.views[id] = lv
+	}
+	ed.layout(lv, p, width)
+	return lv
+}
+
+// read brings how line p reads up to date.
+func (ed *editor) read(lv *lineView, p int) {
+	if lv.info != nil && lv.version == ed.version {
+		return
+	}
+	s, at := ed.text.line(p)
+	info := readLine(ed.doc.parsed(), s, at)
+	if lv.info != nil && lv.info.same(info) {
+		// It may have moved in the source.
+		lv.info.groups = info.groups
+	} else {
+		lv.info = info
+	}
+	lv.version = ed.version
+}
+
+// keyOf returns what line p's layout at width is to be made of.
+func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
+	ed.read(lv, p)
+	k := layKey{info: lv.info, revealed: revealed{-1, -1, -1}, width: width, gen: ed.lookGen, first: p == 0}
+	if ed.revealAt >= 0 {
+		k.revealed = lv.info.reveal(ed.revealAt)
+	}
+	if ed.compose != "" && ed.caretPara() == p {
+		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
+	}
+	return k
+}
+
+// layout lays line p out at width, unless it is as it would be.
+func (ed *editor) layout(lv *lineView, p int, width float32) {
+	k := ed.keyOf(lv, p, width)
+	if lv.t != nil && lv.key == k {
+		return
+	}
+	lv.key = k
+	lk, info := &ed.look, lv.info
+	lv.left, lv.above = ed.margin(width), 0
+	if info.heading > 0 && !k.first {
+		lv.above = lk.size * lk.Headings[info.heading-1].Top
+	}
+	w := max(width-2*lv.left-1, 1)
+
+	var b strings.Builder
+	var spans []text.Span
+	lv.runs, lv.hidden = lv.runs[:0], lv.hidden[:0]
+	end := 0
+	add := func(s string, l looks, mark bool) {
+		if s == "" {
+			return
+		}
+		b.WriteString(s)
+		end += utf8.RuneCountInString(s)
+		r, sp := lk.run(l, info.heading, mark)
+		r.end, sp.End = end, end
+		lv.runs = append(lv.runs, r)
+		spans = append(spans, sp)
+	}
+	composeAt := -1
+	if k.compose != "" {
+		composeAt = k.composeAt
+		if composeAt == 0 {
+			add(k.compose, info.typing(0), false)
+		}
+	}
+	rest, at := info.text, 0
+	for _, s := range info.segments {
+		n := runeOffset(rest, s.end-at)
+		piece := rest[:n]
+		rest = rest[n:]
+		mark := s.role != content
+		if s.hides(k.revealed) {
+			lv.hidden = append(lv.hidden, hiddenRunes{at, s.end, s.role == prefix})
+			piece = ""
+		}
+		if composeAt > at && composeAt <= s.end {
+			cut := runeOffset(piece, composeAt-at)
+			add(piece[:cut], s.look, mark)
+			add(k.compose, info.typing(composeAt), false)
+			piece = piece[cut:]
+		}
+		add(piece, s.look, mark)
+		at = s.end
+	}
+
+	ts := lk.lineStyle(info.heading)
+	params := text.Params{Text: b.String(), Style: ts, Width: w, KeepSpaces: true}
+	if len(spans) > 0 {
+		params.Spans = text.EncodeSpans(spans)
+	}
+	if end > chunkRunes && !directional(params.Text) {
+		lv.t = ed.layChunks(lv.t, params, spans)
+	} else {
+		if pl, ok := lv.t.(plainText); ok && pl.l.Params.Text == params.Text && pl.l.Params.Spans == params.Spans && pl.l.Params.Style == params.Style {
+			lv.t = plainText{ed.ts.LayoutFrom(pl.l, params)} // only its lines break again
+		} else {
+			lv.t = plainText{ed.ts.Layout(params)}
+		}
+		ed.stats.laid++
+	}
+	_, h := lv.t.size()
+	if h <= 0 {
+		_, _, h = ed.ts.Metrics(ts)
+	}
+	lv.h = lv.above + h
+}
+
+// margin returns the room left and right of the text in rows of width.
+func (ed *editor) margin(width float32) float32 {
+	m := ed.opts.PaddingX
+	if ed.opts.MaxWidth > 0 {
+		m = max(m, (width-ed.opts.MaxWidth)/2)
+	}
+	return m
+}

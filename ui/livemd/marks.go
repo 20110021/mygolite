@@ -1,0 +1,302 @@
+package livemd
+
+import (
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// looks are how a piece of a line reads.
+type looks uint8
+
+const (
+	strong looks = 1 << iota
+	emphasis
+	code
+)
+
+// role is what a piece of a line is to Markdown.
+type role uint8
+
+const (
+	content role = iota
+	// opening and closing marks show only while the caret touches what
+	// they mark, and prefix, as a heading's "# ", while it is on its line.
+	opening
+	closing
+	prefix
+	// faint marks always show, as the line under a setext heading.
+	faint
+	// never is what no one is to see: a stray carriage return.
+	never
+)
+
+// segment is a piece of a line that reads one way, from the end of the one
+// before to end, in runes of the line.
+type segment struct {
+	end  int
+	look looks
+	role role
+	// group is the construct a mark belongs to, in lineInfo.groups.
+	group int
+}
+
+// span is a range of bytes of the source.
+type span struct{ start, end int }
+
+func (s span) touches(at int) bool { return at >= s.start && at <= s.end }
+
+// lineInfo is how a line of the source reads.
+type lineInfo struct {
+	text  string
+	runes int
+	// heading is the level of the heading the line is of, or 0.
+	heading  int
+	segments []segment
+	// groups are where the constructs with marks in the line are. Marks
+	// of constructs in one another are of the outermost's, so that they
+	// show together.
+	groups []span
+}
+
+// same reports whether the line reads as o, wherever in the source it is.
+func (l *lineInfo) same(o *lineInfo) bool {
+	return l.heading == o.heading && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments)
+}
+
+// readLine returns how a line of md reads: text, which starts at byte start.
+func readLine(md *parser.Document, text string, start int) *lineInfo {
+	r := lineReader{md: md, start: start, end: start + len(text), lineInfo: &lineInfo{text: text}}
+	// The last block that starts at or before the line is the deepest one
+	// that may hold its start; those after it start within the line.
+	i := sort.Search(md.Len(), func(i int) bool { return md.Block(i).Start > start }) - 1
+	i = max(i, 0)
+	if b := md.Block(i); b.Kind == parser.Heading && underlines(text, md.Source()[min(b.End, start):start]) {
+		r.put(r.end, 0, faint, 0)
+	}
+	for ; i < md.Len(); i++ {
+		b := md.Block(i)
+		if b.Start > start && b.Start >= r.end {
+			break
+		}
+		if b.End < start || b.End == start && b.Start < start {
+			continue
+		}
+		switch b.Kind {
+		case parser.Heading:
+			r.readHeading(i, b)
+		case parser.Paragraph, parser.TableCell:
+			r.readInlines(md.Inlines(i), 0, -1)
+		}
+	}
+	r.put(r.end, 0, content, 0)
+	r.runes = r.lastEnd()
+	return r.lineInfo
+}
+
+// underlines reports whether text is the line of = or - under a setext
+// heading, between is what is between them: the block of the heading ends
+// with its text.
+func underlines(text, between string) bool {
+	text = strings.TrimSpace(text)
+	return text != "" && (strings.Trim(text, "=") == "" || strings.Trim(text, "-") == "") &&
+		strings.TrimSpace(between) == "" && strings.Count(between, "\n") == 1
+}
+
+// atxPrefix returns the length of the #s, and the spaces after them, that
+// make a line starting with s a heading of level, or 0.
+func atxPrefix(s string, level int) int {
+	rest := strings.TrimLeft(s, "#")
+	if len(s)-len(rest) != level || rest != "" && !strings.ContainsAny(rest[:1], " \t\r") {
+		return 0
+	}
+	return len(s) - len(strings.TrimLeft(rest, " \t"))
+}
+
+// lineReader cuts a line in segments, in order.
+type lineReader struct {
+	*lineInfo
+	md         *parser.Document
+	start, end int // the line's bytes in the source
+	at         int // the bytes of the line in segments so far
+}
+
+func (l *lineInfo) lastEnd() int {
+	if n := len(l.segments); n > 0 {
+		return l.segments[n-1].end
+	}
+	return 0
+}
+
+// put makes what is left of the line before byte end of the source a
+// segment.
+func (r *lineReader) put(end int, look looks, ro role, group int) {
+	end = min(end, r.end) - r.start
+	if end <= r.at {
+		return
+	}
+	s := r.text[r.at:end]
+	if ro != never && strings.Contains(s, "\r") {
+		// A carriage return a file with mixed line endings leaves.
+		for s != "" {
+			line, _, cut := strings.Cut(s, "\r")
+			r.put(r.start+r.at+len(line), look, ro, group)
+			if !cut {
+				return
+			}
+			r.put(r.start+r.at+1, look, never, 0)
+			s = s[len(line)+1:]
+		}
+		return
+	}
+	r.at = end
+	seg := segment{end: r.lastEnd() + utf8.RuneCountInString(s), look: look, role: ro, group: group}
+	if n := len(r.segments); n > 0 {
+		if last := &r.segments[n-1]; last.look == look && last.role == ro && last.group == group {
+			last.end = seg.end
+			return
+		}
+	}
+	r.segments = append(r.segments, seg)
+}
+
+// mark makes the bytes from start to end marks, when they are all of
+// chars: a construct whose place is not what it should be keeps its marks
+// in sight rather than hide the user's text.
+func (r *lineReader) mark(start, end int, chars string, look, outer looks, ro role, group int) {
+	r.put(start, look, content, 0)
+	a, z := max(start, r.start), min(end, r.end)
+	if a >= z {
+		return
+	}
+	if strings.Trim(r.text[a-r.start:z-r.start], chars) != "" {
+		r.put(end, look, content, 0)
+		return
+	}
+	if ro == closing {
+		look = outer
+	}
+	r.put(end, look, ro, group)
+}
+
+func (r *lineReader) addGroup(start, end int) int {
+	r.groups = append(r.groups, span{start, end})
+	return len(r.groups) - 1
+}
+
+func (r *lineReader) readHeading(i int, b *parser.Block) {
+	r.heading = b.Level
+	in := r.md.Inlines(i)
+	n := 0
+	if b.Start >= r.start {
+		n = atxPrefix(r.text[b.Start-r.start:], b.Level)
+	}
+	if n == 0 {
+		// A setext heading, over a line of = or -.
+		r.readInlines(in, 0, -1)
+		return
+	}
+	r.put(b.Start, 0, content, 0)
+	g := r.addGroup(r.start, r.end)
+	r.put(b.Start+n, 0, prefix, g)
+	r.readInlines(in, 0, -1)
+	if len(in) == 0 {
+		return
+	}
+	// The #s that may close it.
+	last := min(max(in[len(in)-1].End, r.start+r.at), r.end)
+	if tail := r.text[last-r.start:]; strings.Contains(tail, "#") && strings.Trim(tail, "# \t") == "" {
+		r.put(last, 0, content, 0)
+		r.put(r.end, 0, closing, g)
+	}
+}
+
+// readInlines cuts the line by inlines, which read as look, their marks
+// group's, or, for the outermost, of a group of their own.
+func (r *lineReader) readInlines(in []parser.Inline, look looks, group int) {
+	r.readRange(in, 0, len(in), look, group)
+}
+
+func (r *lineReader) readRange(in []parser.Inline, from, to int, look looks, group int) {
+	for i := from; i < to; i = in[i].Next {
+		x := &in[i]
+		if x.End <= r.start {
+			continue
+		}
+		if x.Start >= r.end {
+			return
+		}
+		var inner looks
+		var chars string
+		n := 1
+		switch x.Kind {
+		case parser.Strong:
+			inner, chars, n = strong, "*_", 2
+		case parser.Emphasis:
+			inner, chars = emphasis, "*_"
+		case parser.Code:
+			inner, chars = code, "`"
+			if x.Start >= r.start {
+				s := r.text[x.Start-r.start:]
+				n = len(s) - len(strings.TrimLeft(s, "`"))
+			} else if e := x.End - r.start; e <= len(r.text) {
+				n = e - len(strings.TrimRight(r.text[:e], "`"))
+			}
+		default:
+			r.put(x.Start, look, content, 0)
+			r.readRange(in, i+1, x.Next, look, group)
+			r.put(x.End, look, content, 0)
+			continue
+		}
+		g := group
+		if g < 0 {
+			g = r.addGroup(x.Start, x.End)
+		}
+		r.put(x.Start, look, content, 0)
+		r.mark(x.Start, x.Start+n, chars, look|inner, look, opening, g)
+		r.readRange(in, i+1, x.Next, look|inner, g)
+		r.mark(x.End-n, x.End, chars, look|inner, look, closing, g)
+	}
+}
+
+// revealed is which groups of a line show their marks: the caret is at the
+// edge of two at most, and on a heading's line.
+type revealed [3]int
+
+// reveal returns the groups touched by the caret, at byte at of the source.
+func (l *lineInfo) reveal(at int) revealed {
+	out := revealed{-1, -1, -1}
+	n := 0
+	for i, g := range l.groups {
+		if n < len(out) && g.touches(at) {
+			out[n] = i
+			n++
+		}
+	}
+	return out
+}
+
+func (r revealed) has(group int) bool { return r[0] == group || r[1] == group || r[2] == group }
+
+// hides reports whether s does not show, with the marks of shown showing.
+func (s segment) hides(shown revealed) bool {
+	switch s.role {
+	case opening, closing, prefix:
+		return !shown.has(s.group)
+	}
+	return s.role == never
+}
+
+// typing returns the segment of the line whose look text put at rune i
+// takes: that before it, or what is around a construct it ends.
+func (l *lineInfo) typing(i int) looks {
+	for _, s := range l.segments {
+		if i <= s.end {
+			return s.look // a closing mark's is that around it
+		}
+	}
+	return 0
+}
