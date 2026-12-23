@@ -412,6 +412,20 @@ func (p *Painter) TextColored(l *TextLayout, x, y float32, c style.Color, colorA
 	p.glyphs(l, x, y, c, colorAt)
 }
 
+// TextMoved paints a text laid out with ShapeText at (x, y), each rune
+// moved right by dx and in its color, as at gives them for the runes as
+// they are painted, in order but for text written right to left: text on
+// its way from one layout to another, painted in one pass.
+func (p *Painter) TextMoved(l *TextLayout, x, y float32, at func(rune int) (dx float32, c style.Color)) {
+	if l == nil {
+		return
+	}
+	p.glyphsAt(l, x, y, style.Color{}, func(cluster int) (float32, style.Color, bool) {
+		dx, c := at(cluster)
+		return dx, c, true
+	})
+}
+
 // Decorate paints the underline (under) and the strikethrough (strike) of
 // the runes from from to to of l, laid out at (x, y), in c.
 func (p *Painter) Decorate(l *TextLayout, x, y float32, from, to int, c style.Color, under, strike bool) {

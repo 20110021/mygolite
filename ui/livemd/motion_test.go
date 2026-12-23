@@ -199,3 +199,19 @@ func TestMotionStrip(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// BenchmarkTurnFrame draws a frame of a paragraph of 2000 runes on its way,
+// typed at its start: each of its lines slides on its own.
+func BenchmarkTurnFrame(b *testing.B) {
+	tt, ed := newTester(b, strings.Repeat("风从**河面**上吹过来，谁也没有再开口。", 90))
+	ed.doc.SetSelection(1, 1)
+	settle(tt)
+	for i := 0; b.Loop(); i++ {
+		if i%8 == 0 {
+			b.StopTimer()
+			tt.Type("字")
+			b.StartTimer()
+		}
+		tt.Frame()
+	}
+}

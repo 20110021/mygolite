@@ -1595,8 +1595,15 @@ func (p *Painter) glyphs(l *text.Layout, x, y float32, c style.Color, colorAt fu
 	if l == nil {
 		return
 	}
+	if colorAt != nil {
+		p.glyphsAt(l, x, y, c, func(cluster int) (float32, style.Color, bool) {
+			c, ok := colorAt(cluster)
+			return 0, c, ok
+		})
+		return
+	}
 	c = p.e.theme.Resolve(c)
-	if c.A == 0 && colorAt == nil {
+	if c.A == 0 {
 		return
 	}
 	sys := p.e.text
@@ -1608,19 +1615,32 @@ func (p *Painter) glyphs(l *text.Layout, x, y float32, c style.Color, colorAt fu
 	start := int32(len(p.s.Glyphs))
 	gc := sceneColor(c.Alpha(p.opacity))
 	gw := p.wide(c.Alpha(p.opacity), style.Color{}, style.Color{})
-	base, baseShade, baseWide := gc, shade, gw
 	lcd := p.lcd()
 	if len(l.Lines) > 0 {
 		gs.settle(sys, (y+l.Lines[0].Baseline)*s+gs.dy)
 	}
-	if colorAt == nil {
-		var culls int
-		p.s.Glyphs, culls = sys.AppendGlyphs(p.s.Glyphs, l, x, y, s, gs.dx, gs.dy, p.clip.Y, p.clip.Y+p.clip.H, shade, lcd, gs.hint(), gc, gw)
-		p.culls += culls
-		if end := int32(len(p.s.Glyphs)); end > start {
-			gs.op(p, start, end)
-		}
-		return
+	var culls int
+	p.s.Glyphs, culls = sys.AppendGlyphs(p.s.Glyphs, l, x, y, s, gs.dx, gs.dy, p.clip.Y, p.clip.Y+p.clip.H, shade, lcd, gs.hint(), gc, gw)
+	p.culls += culls
+	if end := int32(len(p.s.Glyphs)); end > start {
+		gs.op(p, start, end)
+	}
+}
+
+// glyphsAt paints the glyphs of l at (x, y), each moved right by what at
+// gives its cluster, and in its color, or in c when it gives none.
+func (p *Painter) glyphsAt(l *text.Layout, x, y float32, c style.Color, at func(cluster int) (dx float32, c style.Color, ok bool)) {
+	c = p.e.theme.Resolve(c)
+	sys := p.e.text
+	// Rasterized at the size a transform shows them at, if it scales
+	// them.
+	gs := p.glyphSpace(l, x, y)
+	s := gs.scale
+	start := int32(len(p.s.Glyphs))
+	base, baseShade, baseWide := sceneColor(c.Alpha(p.opacity)), text.ShadeOf(c.R, c.G, c.B), p.wide(c.Alpha(p.opacity), style.Color{}, style.Color{})
+	lcd := p.lcd()
+	if len(l.Lines) > 0 {
+		gs.settle(sys, (y+l.Lines[0].Baseline)*s+gs.dy)
 	}
 	for li := range l.Lines {
 		line := &l.Lines[li]
@@ -1630,21 +1650,20 @@ func (p *Painter) glyphs(l *text.Layout, x, y float32, c style.Color, colorAt fu
 		}
 		baseline := sys.Baseline((y+line.Baseline)*s + gs.dy)
 		for _, g := range line.Glyphs {
-			pen := (x+g.X)*s + gs.dx
 			if g.Object {
 				continue
 			}
-			if colorAt != nil {
-				gc, shade, gw = base, baseShade, baseWide
-				if sc, ok := colorAt(g.Cluster); ok {
-					rc := p.e.theme.Resolve(sc)
-					gc, shade = sceneColor(rc.Alpha(p.opacity)), text.ShadeOf(rc.R, rc.G, rc.B)
-					gw = p.wide(rc.Alpha(p.opacity), style.Color{}, style.Color{})
-				}
-				if gc.A == 0 {
-					continue
-				}
+			gc, shade, gw := base, baseShade, baseWide
+			dx, sc, ok := at(g.Cluster)
+			if ok {
+				rc := p.e.theme.Resolve(sc)
+				gc, shade = sceneColor(rc.Alpha(p.opacity)), text.ShadeOf(rc.R, rc.G, rc.B)
+				gw = p.wide(rc.Alpha(p.opacity), style.Color{}, style.Color{})
 			}
+			if gc.A == 0 {
+				continue
+			}
+			pen := (x+dx+g.X)*s + gs.dx
 			gi := sys.Glyph(g.Font, g.ID, s, pen, shade, lcd, gs.hint())
 			if !gi.OK {
 				continue

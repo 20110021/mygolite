@@ -1,8 +1,6 @@
 package livemd
 
 import (
-	"slices"
-
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -129,48 +127,61 @@ func (ed *editor) paintKeyOf(i int, lv *lineView) paintKey {
 }
 
 // drawTurn paints the text of a line on its way, togo of it left: the marks
-// that hide where they were, and then the text, the parts that go as far
-// at a time.
+// that hide where they were, and then the text, each rune as far from its
+// place as its part is.
 func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, togo, x, y float32) {
-	color := func(v *lineView, i int) style.Color {
-		if rn := v.runAt(i); rn != nil {
-			return rn.color
-		}
-		return ed.look.Text
-	}
-	paint := func(v *lineView, dx float32, alpha func(i int) float32) {
-		v.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
-			p.TextColored(l, x+lx+dx, y+ly, ed.look.Text, func(c int) (style.Color, bool) {
-				a := alpha(r0 + c)
-				if a == 1 {
-					return color(v, r0+c), true
+	if len(tr.out) > 0 {
+		from, a := tr.from, togo*togo // gone before the text is over them
+		from.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
+			p.TextMoved(l, x+lx, y+ly, func(c int) (float32, style.Color) {
+				for _, o := range tr.out {
+					if i := r0 + c; i >= o[0] && i < o[1] {
+						return 0, ed.colorOf(from.runAt(i)).Alpha(a)
+					}
 				}
-				return color(v, r0+c).Alpha(a), true
+				return 0, style.Color{}
 			})
 		})
 	}
-	if len(tr.out) > 0 {
-		paint(tr.from, 0, func(i int) float32 {
-			for _, o := range tr.out {
-				if i >= o[0] && i < o[1] {
-					return togo * togo // gone before the text is over them
-				}
+	// The part and the run of the last rune painted, mostly the next's.
+	k, r := 0, 0
+	lv.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
+		p.TextMoved(l, x+lx, y+ly, func(c int) (float32, style.Color) {
+			i := r0 + c
+			k = seek(k, len(parts), i, func(k int) int { return parts[k].end })
+			r = seek(r, len(lv.runs), i, func(r int) int { return lv.runs[r].end })
+			var at part
+			if k < len(parts) {
+				at = parts[k]
 			}
-			return 0
-		})
-	}
-	var done []float32
-	for _, at := range parts {
-		if slices.Contains(done, at.dx.x) {
-			continue
-		}
-		done = append(done, at.dx.x)
-		paint(lv, at.dx.x, func(i int) float32 {
-			q := partAt(parts, i)
-			if q.dx.x != at.dx.x {
-				return 0
+			col := ed.look.Text
+			if r < len(lv.runs) {
+				col = lv.runs[r].color
 			}
-			return max(0, min(1-q.gap.x, 1))
+			if a := max(0, min(1-at.gap.x, 1)); a < 1 {
+				col = col.Alpha(a)
+			}
+			return at.dx.x, col
 		})
+	})
+}
+
+// seek returns the first of n pieces that ends after i, end giving where
+// each does, or n; it starts from k, near it.
+func seek(k, n, i int, end func(k int) int) int {
+	for k > 0 && end(k-1) > i {
+		k--
 	}
+	for k < n && end(k) <= i {
+		k++
+	}
+	return k
+}
+
+// colorOf returns the color of a run, or the text's for nil.
+func (ed *editor) colorOf(rn *run) style.Color {
+	if rn != nil {
+		return rn.color
+	}
+	return ed.look.Text
 }
