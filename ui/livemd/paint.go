@@ -13,7 +13,12 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if !ok {
 		return
 	}
+	defer ed.pass()()
 	lv := ed.view(i, r.W)
+	if ct, ok := lv.t.(*chunkText); ok && ct.rest != nil {
+		v := p.Visible()
+		ct.layDown(v.Y + v.H - r.Y - lv.above)
+	}
 	ed.stats.painted++
 	ed.still = p.ReduceMotion()
 	k := ed.paintKeyOf(i, lv)
@@ -61,7 +66,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		for _, s := range lv.t.selection(k.selA, k.selB) {
 			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y, W: s.W, H: s.H}, sel, 0)
 		}
-		if k.nl {
+		if k.nl && laid(lv.t, lv.displayLen()-1) {
 			// The newline selected, as a space after the line.
 			cx, cy, ch := ed.caretAt(lv, lv.displayLen(), text.Upstream)
 			p.Fill(ui.Rect{X: x + cx, Y: y + cy, W: lk.size * 0.35, H: ch}, sel, 0)
@@ -89,7 +94,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y + s.H - 2, W: s.W, H: 1}, lk.Text, 0)
 		}
 	}
-	if k.caret >= 0 {
+	if k.caret >= 0 && laid(lv.t, lv.display(k.caret)) {
 		cx, cy, ch := ed.caretIn(i, lv)
 		// As high as the text, not as its line.
 		h := min(ch, lk.lineStyle(lv.info.heading).Size*1.3)

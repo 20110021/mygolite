@@ -131,6 +131,11 @@ type editor struct {
 	dragLast     time.Time
 	scrollCancel func()
 
+	// catchUpCancel stops the timer that lays out the rest of long lines,
+	// and inPass says rows are being laid out or painted.
+	catchUpCancel func()
+	inPass        bool
+
 	// stats counts the lines laid out and painted, for tests.
 	stats struct{ laid, painted int }
 }
@@ -209,6 +214,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	ui.OnCleanup(func() {
 		ed.stopBlink()
 		ed.stopDrag()
+		ed.stopCatchUp()
 	})
 	return el
 }
@@ -225,8 +231,17 @@ func (ed *editor) heldLine() (int, float32, bool) {
 	if lv == nil || lv.t == nil {
 		return i, 0, true
 	}
+	defer ed.pass()()
 	_, y, _ := ed.caretIn(i, lv)
 	return i, lv.above + y, true
+}
+
+// pass marks that rows are being laid out or painted, until what it
+// returns is called.
+func (ed *editor) pass() func() {
+	was := ed.inPass
+	ed.inPass = true
+	return func() { ed.inPass = was }
 }
 
 // setLook sets how the text looks, from the editor's options and the
@@ -300,6 +315,7 @@ func (ed *editor) mount(id uint64, r ui.ListRow) {
 
 // measure lays line id out at width, and returns its size.
 func (ed *editor) measure(id uint64, width float32) (float32, float32) {
+	defer ed.pass()()
 	ed.setLook()
 	if width < 1e29 {
 		ed.width = width

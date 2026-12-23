@@ -11,8 +11,8 @@ import (
 // pieces of it, one under the other, each starting at the start of a
 // line, so that its lines break as in one layout. An edit lays out again
 // the chunk it is in, and those after it until their text is the same
-// as before, rather than the whole paragraph: a long paragraph edits as
-// a short one.
+// as before, rather than the whole paragraph, and of those only the ones
+// in view and just below at once: a long paragraph edits as a short one.
 
 // chunkRunes is the most runes a chunk lays out before it ends at the
 // start of its last line; a variable for tests.
@@ -29,123 +29,230 @@ const chunkAhead = 64
 // one layout of it sums them: y plus a line's top in the chunk rounds
 // otherwise, by a hundredth of a DIP thousands of DIPs down, enough to
 // put a point on the line above or below the one it is on in one
-// layout.
+// layout. left is how many runes the paragraph had from r0 on.
 type chunk struct {
 	l      *text.Layout
 	y      float32
 	r0, r1 int
+	left   int
 	ahead  string
 	tops   []float32
 }
 
-// chunkText is a paragraph laid out in chunks.
+// chunkText is a paragraph laid out in chunks, as far as rest starts.
 type chunkText struct {
 	chunks []chunk
-	w, h   float32
+	// w and h are its size: h with the height rest is taken to have,
+	// until it is laid out.
+	w, h float32
+	rest *rest
+	// grown, when not nil, is told that h changed since layChunks.
+	grown func()
+	ed    *editor
+}
+
+// rest is what a chunkText did not lay out yet, below what shows: runes
+// from at on, whose top is y. An edit that moves every line after it would
+// otherwise take a long paragraph's time for lines nobody sees. They are
+// laid out once the user pauses (editor.catchUp), or as something asks
+// about them.
+type rest struct {
+	params text.Params
+	runes  []rune
+	spans  []text.Span
+	at     int
+	y      float32
+	kept   map[string][]chunk // layouts to use again, by their first runes
 }
 
 // layChunks lays out the text of params, with its spans, in chunks,
 // keeping the layouts of old's chunks whose text, and what follows it,
-// are the same.
-func (ed *editor) layChunks(old lineText, params text.Params, spans []text.Span) *chunkText {
-	runes := []rune(params.Text)
-	n := len(runes)
-	// The layouts kept, by their first runes.
-	kept := map[string][]chunk{}
-	if oc, ok := old.(*chunkText); ok {
+// are the same. It lays out at least the lines down to y and past rune at,
+// and the others only where old has them.
+func (ed *editor) layChunks(old lineText, params text.Params, spans []text.Span, y float32, at int) *chunkText {
+	t := &chunkText{ed: ed, rest: &rest{params: params, runes: []rune(params.Text), spans: spans, kept: map[string][]chunk{}}}
+	r := t.rest
+	oc, _ := old.(*chunkText)
+	if oc != nil && !oc.like(params) {
+		oc = nil
+	}
+	if oc != nil {
+		keep := func(c chunk) {
+			key := chunkKey(c.l.Runes)
+			r.kept[key] = append(r.kept[key], c)
+		}
 		for _, c := range oc.chunks {
-			p := c.l.Params
-			if p.Width == params.Width && p.Style == params.Style && p.Align == params.Align {
-				key := chunkKey(c.l.Runes)
-				kept[key] = append(kept[key], c)
+			keep(c)
+		}
+		if oc.rest != nil {
+			// What it did not lay out may be as an older one did: its
+			// chunks from there on, so that they do not pile up.
+			for _, cs := range oc.rest.kept {
+				for _, c := range cs {
+					if c.left <= len(oc.rest.runes)-oc.rest.at {
+						keep(c)
+					}
+				}
 			}
 		}
 	}
-	ahead := func(b int) string { return string(runes[b:min(b+chunkAhead, n)]) }
-	// slice returns the parameters of runes a to b, laid out before
-	// those ahead of b, as one layout lays them out: its last line ends
-	// as wrapped, as with a hyphen where Pango breaks it within a word.
-	slice := func(a, b int) text.Params {
-		p := params
-		p.Text = string(runes[a:b])
-		p.After = ahead(b)
-		p.Spans = ""
-		if a > 0 {
-			p.Indent = 0
+	for t.rest != nil {
+		if t.next(r.y < y || r.at <= at) {
+			continue
 		}
-		if len(spans) > 0 {
-			e := min(b+chunkAhead, n)
-			var part []text.Span
-			from := sort.Search(len(spans), func(k int) bool { return spans[k].End > a })
-			for _, sp := range spans[from:] {
-				sp.End = min(sp.End, e) - a
-				part = append(part, sp)
-				if sp.End >= e-a {
+		// The rest is as high as it was, or as what is laid out is.
+		n := len(r.runes) - r.at
+		h, ok := oc.heightOfLast(n)
+		if !ok {
+			h = r.y * float32(n) / float32(r.at)
+		}
+		last := t.chunks[len(t.chunks)-1].l.Lines
+		t.h = r.y + max(h, last[len(last)-1].Height)
+		break
+	}
+	return t
+}
+
+// like reports whether t was laid out as params are to be, but for the
+// text.
+func (t *chunkText) like(params text.Params) bool {
+	p := t.chunks[0].l.Params
+	return p.Width == params.Width && p.Style == params.Style && p.Align == params.Align
+}
+
+// heightOfLast returns how high the last n runes of t are, from the line
+// the first of them is on, if t, which may be nil, has as many.
+func (t *chunkText) heightOfLast(n int) (float32, bool) {
+	if t == nil {
+		return 0, false
+	}
+	end := t.chunks[len(t.chunks)-1].r1
+	all := end
+	if t.rest != nil {
+		all = len(t.rest.runes)
+	}
+	at := all - n
+	switch {
+	case at < 0:
+		return 0, false
+	case at >= end:
+		if all == end {
+			return 0, true
+		}
+		return (t.h - t.rest.y) * float32(n) / float32(all-end), true
+	}
+	k := t.at(at, false)
+	c := &t.chunks[k]
+	i := sort.Search(len(c.l.Lines), func(i int) bool { return c.l.Lines[i].Start > at-c.r0 }) - 1
+	return t.h - c.tops[max(i, 0)], true
+}
+
+// next lays out a chunk more of the rest, only one kept unless force, and
+// reports whether it did.
+func (t *chunkText) next(force bool) bool {
+	r := t.rest
+	a, n := r.at, len(r.runes)
+	l, b, found := r.reuse(a)
+	if !found {
+		if !force {
+			return false
+		}
+		b = min(n, a+chunkRunes)
+		l = t.ed.ts.Layout(r.slice(a, b))
+		if b < n && len(l.Lines) > 1 {
+			// The chunk ends at the start of its last line, which the
+			// next one lays out with what follows it, or, as an edit's
+			// lines come back to where they were, at the first line
+			// that starts a chunk kept: the chunks after it are kept.
+			lines := len(l.Lines) - 1
+			for i := 1; i < lines; i++ {
+				if _, _, ok := r.reuse(a + l.Lines[i].Start); ok {
+					lines = i
 					break
 				}
 			}
-			p.Spans = text.EncodeSpans(part)
+			b = a + l.Lines[lines].Start
+			l = text.Head(l, lines, r.slice(a, b))
 		}
-		return p
+		t.ed.stats.laid++
 	}
-	// reuse returns a chunk kept that starts at a: the same runes, spans
-	// and runes after it, and so the same lines.
-	reuse := func(a int) (*text.Layout, int, bool) {
-		for _, c := range kept[chunkKey(runes[a:])] {
-			b := a + c.r1 - c.r0
-			if b > n || (a == 0) != (c.r0 == 0) || c.ahead != ahead(b) || !sameRunes(c.l.Runes, runes[a:b]) {
-				continue
-			}
-			if p := slice(a, b); p.Spans == c.l.Params.Spans && p.Indent == c.l.Params.Indent {
-				return c.l, b, true
-			}
-		}
-		return nil, 0, false
+	c := chunk{l: l, y: r.y, r0: a, r1: b, left: n - a, ahead: r.ahead(b), tops: make([]float32, len(l.Lines))}
+	// One layout adds its lines' heights one by one (text.Layout's
+	// Height); so do the chunks, across them.
+	for i, ln := range l.Lines {
+		c.tops[i] = r.y
+		r.y += ln.Height
 	}
-	ct := &chunkText{}
-	var y float32
-	for a := 0; a < n || a == 0; {
-		b := min(n, a+chunkRunes)
-		l, kb, found := reuse(a)
-		if found {
-			b = kb
-		}
-		if !found {
-			p := slice(a, b)
-			l = ed.ts.Layout(p)
-			if b < n && len(l.Lines) > 1 {
-				// The chunk ends at the start of its last line, which the
-				// next one lays out with what follows it, or, as an edit's
-				// lines come back to where they were, at the first line
-				// that starts a chunk kept: the chunks after it are kept.
-				b = a + l.Lines[len(l.Lines)-1].Start
-				for _, ln := range l.Lines[1:] {
-					if _, _, ok := reuse(a + ln.Start); ok {
-						b = a + ln.Start
-						break
-					}
-				}
-				p = slice(a, b)
-				l = ed.ts.Layout(p)
-			}
-			ed.stats.laid++
-		}
-		c := chunk{l: l, y: y, r0: a, r1: b, ahead: ahead(b), tops: make([]float32, len(l.Lines))}
-		// One layout adds its lines' heights one by one (text.Layout's
-		// Height); so do the chunks, across them.
-		for i, ln := range l.Lines {
-			c.tops[i] = y
-			y += ln.Height
-		}
-		ct.chunks = append(ct.chunks, c)
-		ct.w = max(ct.w, l.Width)
-		if b == n {
-			break
-		}
-		a = b
+	t.chunks = append(t.chunks, c)
+	t.w = max(t.w, l.Width)
+	r.at = b
+	if b == n {
+		t.h, t.rest = r.y, nil
 	}
-	ct.h = y
-	return ct
+	return true
+}
+
+// layTo lays out the rest until done, or to its end.
+func (t *chunkText) layTo(done func(r *rest) bool) {
+	if t.rest == nil || done(t.rest) {
+		return
+	}
+	h := t.h
+	for t.rest != nil && !done(t.rest) {
+		t.next(true)
+	}
+	if t.rest != nil {
+		t.h = max(t.h, t.rest.y) // what was taken for it falls short
+	}
+	if t.h != h && t.grown != nil {
+		t.grown()
+	}
+}
+
+func (r *rest) ahead(b int) string {
+	return string(r.runes[b:min(b+chunkAhead, len(r.runes))])
+}
+
+// slice returns the parameters of runes a to b, laid out before those
+// ahead of b, as one layout lays them out: its last line ends as wrapped,
+// as with a hyphen where Pango breaks it within a word.
+func (r *rest) slice(a, b int) text.Params {
+	p := r.params
+	p.Text = string(r.runes[a:b])
+	p.After = r.ahead(b)
+	p.Spans = ""
+	if a > 0 {
+		p.Indent = 0
+	}
+	if len(r.spans) > 0 {
+		e := min(b+chunkAhead, len(r.runes))
+		var part []text.Span
+		from := sort.Search(len(r.spans), func(k int) bool { return r.spans[k].End > a })
+		for _, sp := range r.spans[from:] {
+			sp.End = min(sp.End, e) - a
+			part = append(part, sp)
+			if sp.End >= e-a {
+				break
+			}
+		}
+		p.Spans = text.EncodeSpans(part)
+	}
+	return p
+}
+
+// reuse returns a chunk kept that starts at a, and where it ends: the same
+// runes, spans and runes after it, and so the same lines.
+func (r *rest) reuse(a int) (*text.Layout, int, bool) {
+	for _, c := range r.kept[chunkKey(r.runes[a:])] {
+		b := a + c.r1 - c.r0
+		if b > len(r.runes) || (a == 0) != (c.r0 == 0) || c.ahead != r.ahead(b) || !sameRunes(c.l.Runes, r.runes[a:b]) {
+			continue
+		}
+		if p := r.slice(a, b); p.Spans == c.l.Params.Spans && p.Indent == c.l.Params.Indent {
+			return c.l, b, true
+		}
+	}
+	return nil, 0, false
 }
 
 // chunkKey is what chunks are found by: their first runes.
@@ -162,6 +269,25 @@ func sameRunes(a, b []rune) bool {
 		}
 	}
 	return true
+}
+
+// layPast lays out the text past rune i.
+func (t *chunkText) layPast(i int) { t.layTo(func(r *rest) bool { return r.at > i }) }
+
+// layDown lays out the text down to y.
+func (t *chunkText) layDown(y float32) { t.layTo(func(r *rest) bool { return r.y > y }) }
+
+// layAll lays out what is left of a line.
+func layAll(t lineText) {
+	if ct, ok := t.(*chunkText); ok {
+		ct.layTo(func(*rest) bool { return false })
+	}
+}
+
+// laid reports whether display rune i of a line is laid out.
+func laid(t lineText, i int) bool {
+	ct, ok := t.(*chunkText)
+	return !ok || ct.rest == nil || i < ct.rest.at
 }
 
 func (t *chunkText) size() (float32, float32) { return t.w, t.h }
@@ -195,6 +321,9 @@ func (t *chunkText) bottom(k int) float32 {
 	if k+1 < len(t.chunks) {
 		return t.chunks[k+1].y
 	}
+	if t.rest != nil {
+		return t.rest.y
+	}
 	return t.h
 }
 
@@ -204,6 +333,7 @@ func (t *chunkText) local(p text.CaretPosition, k int) text.CaretPosition {
 }
 
 func (t *chunkText) caretAt(p text.CaretPosition) (float32, float32, float32) {
+	t.layPast(p.Index)
 	k := t.at(p.Index, p.Affinity == text.Upstream)
 	c := &t.chunks[k]
 	x, y, h := c.l.CaretAt(t.local(p, k))
@@ -211,6 +341,7 @@ func (t *chunkText) caretAt(p text.CaretPosition) (float32, float32, float32) {
 }
 
 func (t *chunkText) positionAt(x, y float32) text.CaretPosition {
+	t.layDown(y)
 	// The line is found by the tops in the paragraph, as one layout
 	// finds it, and hit in the chunk at its middle.
 	k := sort.Search(len(t.chunks), func(k int) bool { return t.bottom(k) > y })
@@ -230,6 +361,7 @@ func (t *chunkText) positionAt(x, y float32) text.CaretPosition {
 // moveCaret moves within a chunk, and into the next or the one before at
 // its edge.
 func (t *chunkText) moveCaret(p text.CaretPosition, dir int) text.CaretPosition {
+	t.layPast(p.Index)
 	// Moving forward goes from the chunk p starts, back from the one it
 	// ends.
 	k := t.at(p.Index, dir < 0)
@@ -239,6 +371,7 @@ func (t *chunkText) moveCaret(p text.CaretPosition, dir int) text.CaretPosition 
 	return n
 }
 
+// selection returns the boxes of runes a to b that are laid out.
 func (t *chunkText) selection(a, b int) []text.Rect {
 	var out []text.Rect
 	for k, c := range t.chunks {
@@ -255,6 +388,7 @@ func (t *chunkText) selection(a, b int) []text.Rect {
 }
 
 func (t *chunkText) line(p text.CaretPosition) (int, int, float32, float32) {
+	t.layPast(p.Index)
 	k := t.at(p.Index, p.Affinity == text.Upstream)
 	c := &t.chunks[k]
 	s, e, y, h := plainText{c.l}.line(t.local(p, k))

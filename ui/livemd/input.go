@@ -293,6 +293,7 @@ func (ed *editor) vertical(lines int, extend bool) {
 		case lines < 0 && i > 0:
 			i--
 			lv = ed.view(i, w)
+			layAll(lv.t)
 			_, th := lv.t.size()
 			pos = lv.t.positionAt(ed.desiredX, max(th-1, 0))
 		case lines < 0:

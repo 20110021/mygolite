@@ -1326,6 +1326,23 @@ func (s *System) ReleaseShaping() {
 	}
 }
 
+// Head returns the first n lines of l as a layout of their own, which p, l's
+// parameters with their text and what follows it as After, would make; it
+// shares their glyphs with l. The lines are to be of one paragraph, wrapped
+// and not justified, and n less than l has.
+func Head(l *Layout, n int, p Params) *Layout {
+	h := &Layout{Params: p, Lines: slices.Clone(l.Lines[:n]), gen: l.gen}
+	end := 0
+	for i := range h.Lines {
+		line := &h.Lines[i]
+		line.caret = nil // found in the runes of l
+		h.Width, h.Height = max(h.Width, line.Width), line.Y+line.Height
+		end = line.End
+	}
+	h.Runes = l.Runes[:end:end]
+	return h
+}
+
 // Layout shapes and wraps p.Text. The result is shared and must not be
 // modified.
 func (s *System) Layout(p Params) *Layout { return s.LayoutFrom(nil, p) }

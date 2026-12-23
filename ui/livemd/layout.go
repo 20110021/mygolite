@@ -1,8 +1,10 @@
 package livemd
 
 import (
+	"math"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/text"
@@ -285,7 +287,13 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		params.Spans = text.EncodeSpans(spans)
 	}
 	if end > chunkRunes && !directional(params.Text) {
-		lv.t = ed.layChunks(lv.t, params, spans)
+		y, at := ed.layGoal(lv, p)
+		ct := ed.layChunks(lv.t, params, spans, y, at)
+		ct.grown = func() { ed.grew(lv, ct) }
+		lv.t = ct
+		if ct.rest != nil {
+			ed.catchUpIn(catchUpWait)
+		}
 	} else {
 		if pl, ok := lv.t.(plainText); ok && pl.l.Params.Text == params.Text && pl.l.Params.Spans == params.Spans && pl.l.Params.Style == params.Style {
 			lv.t = plainText{ed.ts.LayoutFrom(pl.l, params)} // only its lines break again
@@ -300,6 +308,84 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	}
 	lv.h = lv.above + h
 	lv.turn = ed.newTurn(&old, lv)
+}
+
+// layGoal returns how far down a long line p is to be laid out at once: to
+// some way below the view, and past the caret's rune if the caret is in it.
+func (ed *editor) layGoal(lv *lineView, p int) (y float32, at int) {
+	y, at = math.MaxFloat32, -1
+	eb := ed.el.LayoutBounds()
+	if ed.stats.painted == 0 {
+		// A document opens at its top, and its rows come from there.
+		y = max(eb.H*1.5, 2000)
+	} else if lv.el.Valid() && eb.H > 0 {
+		if b := lv.el.LayoutBounds(); b.H > 0 {
+			y = eb.Y + eb.H*1.5 - (b.Y + lv.above)
+		}
+	}
+	if ed.caretPara() == p {
+		at = lv.display(ed.caret - ed.text.paraStart(p))
+		if lv.key.compose != "" {
+			at += utf8.RuneCountInString(lv.key.compose)
+		}
+	}
+	return y, at
+}
+
+// grew takes the height of a line whose text ct got another, as more of it
+// was laid out.
+func (ed *editor) grew(lv *lineView, ct *chunkText) {
+	if lv.t != ct {
+		return
+	}
+	lv.h = lv.above + ct.h
+	if ed.inPass {
+		// Rows are being laid out or painted: with the next frame.
+		ed.c.After(0, func() {
+			if lv.t == ct && lv.el.Valid() {
+				lv.el.Relayout()
+			}
+		})
+	} else if lv.el.Valid() {
+		lv.el.Relayout()
+	}
+}
+
+const (
+	// catchUpWait is how long after the last edit the rest of the long
+	// lines is laid out, longer than between the keys of fast typing, and
+	// catchUpEvery how long the user has between two chunks of it, a few
+	// milliseconds each.
+	catchUpWait  = 200 * time.Millisecond
+	catchUpEvery = 8 * time.Millisecond
+)
+
+// catchUpIn has the rest of the long lines laid out after d, and not
+// before.
+func (ed *editor) catchUpIn(d time.Duration) {
+	ed.stopCatchUp()
+	ed.catchUpCancel = ed.c.After(d, ed.catchUp)
+}
+
+func (ed *editor) stopCatchUp() {
+	if ed.catchUpCancel != nil {
+		ed.catchUpCancel()
+		ed.catchUpCancel = nil
+	}
+}
+
+// catchUp lays out one more chunk of a long line in view, and goes on
+// until none has a rest.
+func (ed *editor) catchUp() {
+	ed.catchUpCancel = nil
+	for _, lv := range ed.rows {
+		if ct, ok := lv.t.(*chunkText); ok && ct.rest != nil {
+			at := ct.rest.at
+			ct.layPast(at)
+			ed.catchUpIn(catchUpEvery)
+			return
+		}
+	}
 }
 
 // margin returns the room left and right of the text in rows of width.
