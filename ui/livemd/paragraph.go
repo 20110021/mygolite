@@ -272,3 +272,119 @@ func (ed *editor) indentParagraphs(out bool) bool {
 	}
 	return found
 }
+
+// TidyIndents has the paragraphs that their text indents start as the
+// document's do: with two ideographic spaces where indents are typed, else
+// with none. Lines of nothing but spaces become empty. It does so where the
+// selection is, or in all of the document if nothing is selected, as a step
+// of undo. A line that would be no paragraph without its spaces, as "- " is a
+// list's, stays.
+//
+// It returns how many paragraphs it changed, and whether it changed
+// anything: lines without text are not counted.
+func (d *Document) TidyIndents() (paragraphs int, changed bool) {
+	d.lock()
+	defer d.unlock()
+	md := d.parsed()
+	a, z := min(d.anchor, d.caret), max(d.anchor, d.caret)
+	from, to := 0, d.text.ParagraphCount()-1
+	if a < z {
+		if from, to = d.text.paraAt(a), d.text.paraAt(z); to > from && z == d.text.paraStart(to) {
+			to--
+		}
+	}
+	want := ""
+	if d.indent == IndentTyped {
+		want = typedIndent
+	}
+	type tidied struct {
+		edit
+		blank bool
+	}
+	var lines []tidied
+	for p := from; p <= to; p++ {
+		s, at := d.text.line(p)
+		if s == "" || !strings.ContainsRune(" \t\u3000", firstRune(s)) {
+			continue
+		}
+		info := readLine(md, s, at)
+		if !info.body || info.indent == 0 {
+			continue
+		}
+		in, to := s[:runeOffset(s, info.indent)], want
+		blank := strings.TrimSpace(s) == ""
+		if blank && (a < z || p != d.text.paraAt(d.caret)) {
+			to = "" // but where the caret is, the indent is to write after
+		}
+		if in != to && (blank || to != "" || staysText(s[len(in):], d.extensions())) {
+			lines = append(lines, tidied{edit{at, at + len(in), to}, blank})
+		}
+	}
+	var edits []edit
+	for {
+		edits = edits[:0]
+		for _, l := range lines {
+			edits = append(edits, l.edit)
+		}
+		if len(edits) == 0 {
+			return 0, false
+		}
+		// Whether they are paragraphs still, all of them together: two
+		// lines may be a table.
+		after := parser.New(d.extensions())
+		after.Set(edited(md.Source(), edits))
+		kept, moved := lines[:0:0], 0
+		for _, l := range lines {
+			at := l.start + moved
+			rest := after.Source()[at:]
+			if n := strings.IndexByte(rest, '\n'); n >= 0 {
+				rest = rest[:n]
+			}
+			moved += len(l.s) - (l.end - l.start)
+			if l.blank || readLine(after, rest, at).body {
+				kept = append(kept, l)
+			}
+		}
+		if len(kept) == len(lines) {
+			break
+		}
+		lines = kept
+	}
+	for _, l := range lines {
+		if !l.blank {
+			paragraphs++
+		}
+	}
+	d.restyle(edits, false)
+	if p := d.text.paraAt(d.caret); d.anchor == d.caret {
+		// Not before the spaces it is to write after.
+		s, _ := d.text.line(p)
+		if n := utf8.RuneCountInString(want); strings.HasPrefix(s, want) && d.caret < d.text.paraStart(p)+n {
+			d.anchor = d.text.paraStart(p) + n
+			d.caret = d.anchor
+			d.undo[len(d.undo)-1].selAfter = [2]int{d.anchor, d.caret}
+		}
+	}
+	return paragraphs, true
+}
+
+// staysText reports whether a line that starts with s is a paragraph's,
+// after another one of it and on its own.
+func staysText(s string, ext parser.Extensions) bool {
+	if s == "" || s[0] >= utf8.RuneSelf {
+		return true // what makes a line another block is ASCII
+	}
+	for _, before := range []string{"", "x\n"} {
+		md := parser.New(ext)
+		md.Set(before + s)
+		if !readLine(md, s, len(before)).body {
+			return false
+		}
+	}
+	return true
+}
+
+func firstRune(s string) rune {
+	r, _ := utf8.DecodeRuneInString(s)
+	return r
+}
