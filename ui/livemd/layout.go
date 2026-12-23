@@ -74,11 +74,11 @@ type lineView struct {
 	hidden []hiddenRunes
 	// The line is h high, its text's box at (left, above).
 	above, left, h float32
-	// textH is how high its text is, picH the room its picture takes, and
+	// textH is how high its text is, below the room under it, and
 	// open how far the text's height is from its place (picture.go).
-	textH, picH float32
-	open        spring
-	shown       paintKey
+	textH, below float32
+	open         spring
+	shown        paintKey
 	// turn is its way here from the layout before, or nil at rest.
 	turn *turn
 }
@@ -104,10 +104,11 @@ type layKey struct {
 	first     bool
 	indent    Indent
 	space     float32 // above the first line, clear of what covers it
-	// pic is the picture of a line that is an image, picGen its
-	// generation, and source says the line's source shows over it.
+	// folds says the line's text is there only while source says so: that
+	// of an image, whose picture is pic, of generation picGen, or a fence.
 	pic    *picture
 	picGen uint32
+	folds  bool
 	source bool
 }
 
@@ -223,7 +224,7 @@ func (ed *editor) read(lv *lineView, p int) {
 	info := readLine(ed.doc.parsed(), s, at)
 	if lv.info != nil && lv.info.same(info) {
 		// It may have moved in the source.
-		lv.info.groups, lv.info.levels, lv.info.start = info.groups, info.levels, info.start
+		lv.info.groups, lv.info.levels, lv.info.start, lv.info.block = info.groups, info.levels, info.start, info.block
 	} else {
 		lv.info = info
 	}
@@ -242,8 +243,11 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	}
 	if k.info.image && ed.opts.ImageDirFunc != nil {
 		k.pic = ed.picture(k.info.dest)
-		k.picGen = k.pic.gen
+		k.picGen, k.folds = k.pic.gen, true
 		k.source = ed.revealAt >= k.info.start && ed.revealAt <= k.info.start+len(k.info.text)
+	}
+	if k.info.code.fence() {
+		k.folds, k.source = true, k.info.block.touches(ed.revealAt)
 	}
 	if ed.compose != "" && ed.caretPara() == p {
 		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
@@ -269,8 +273,16 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if info.heading > 0 && !k.first {
 		lv.above = lk.size * lk.Headings[info.heading-1].Top
 	}
+	if info.code == codeOpening {
+		lv.above = lk.size * (codePadY + codeGap)
+	}
 	lv.above += k.space
 	w := max(width-2*lv.left-1, 1)
+	if info.code != noCode {
+		pad := lk.size * codePadX
+		lv.left += pad
+		w = max(ed.column(width)-2*pad, 1)
+	}
 	var hung *hungText
 	if len(info.levels) > 0 {
 		at := -1
@@ -324,8 +336,18 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		at = s.end
 	}
 
-	ts := lk.lineStyle(info.heading)
-	params := text.Params{Text: b.String(), Style: ed.tabbed(ts, b.String()), Width: w, KeepSpaces: true, Indent: ed.firstIndent(info)}
+	ts := lk.styleOf(info)
+	tabs := ts
+	if info.code == noCode {
+		tabs = ed.tabbed(ts, b.String())
+	} else {
+		ed.codeRuns(lv)
+		if strings.Contains(info.text, "\t") {
+			ed.ts.UseTabSize()
+			tabs.TabSize = 4
+		}
+	}
+	params := text.Params{Text: b.String(), Style: tabs, Width: w, KeepSpaces: true, Indent: ed.firstIndent(info)}
 	if hung != nil && hung.n > 0 {
 		params.Text = params.Text[runeOffset(params.Text, hung.n):]
 		end -= hung.n
@@ -365,10 +387,13 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if h <= 0 {
 		_, _, h = ed.ts.Metrics(ts)
 	}
-	lv.picH = 0
+	lv.below = 0
+	if info.code == codeClosing {
+		lv.below = lk.size * (codePadY + codeGap)
+	}
 	if k.pic != nil {
 		_, ph := ed.pictureSize(k.pic, ed.column(width))
-		lv.picH = ph + 2*ed.pictureGap()
+		lv.below = ph + 2*ed.pictureGap()
 	}
 	ed.turnSource(&old, lv)
 	lv.setHeight(h)

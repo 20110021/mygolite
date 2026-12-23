@@ -463,6 +463,9 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		if key == ui.KeyUp {
 			d = -1
 		}
+		if d > 0 && !shift && ed.leaveCode() {
+			return true
+		}
 		ed.vertical(d, shift)
 		return true
 	case ui.KeyPageUp, ui.KeyPageDown:
@@ -599,7 +602,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			return false
 		}
 		ed.commitCompose()
-		if ed.indent(shift) || ed.indentParagraphs(shift) {
+		if ed.codeTab(shift) || ed.indent(shift) || ed.indentParagraphs(shift) {
 			return true
 		}
 		if shift {

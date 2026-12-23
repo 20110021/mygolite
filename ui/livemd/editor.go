@@ -603,7 +603,7 @@ func (ed *editor) caretIn(i int, lv *lineView) (x, y, h float32) {
 func (ed *editor) caretAt(lv *lineView, d int, aff text.Affinity) (x, y, h float32) {
 	x, y, h = lv.t.caretAt(text.CaretPosition{Index: d, Affinity: aff})
 	if h <= 0 {
-		_, _, h = ed.ts.Metrics(ed.look.lineStyle(lv.info.heading))
+		_, _, h = ed.ts.Metrics(ed.look.styleOf(lv.info))
 	}
 	return x, y, h
 }
@@ -643,6 +643,16 @@ func (ed *editor) hitShown(p ui.Point) (int, int, text.Affinity, bool) {
 	}
 	if best.t == nil {
 		ed.view(i, box.W)
+	}
+	if best.folded() {
+		// The room its fence leaves is of the line of code beside it.
+		j := i + 1
+		if best.info.code == codeClosing {
+			j = i - 1
+		}
+		if lv := ed.rows[ed.ids[j]]; lv != nil && lv.t != nil && lv.info.code == codeBody && lv.el.Valid() {
+			i, best, box = j, lv, lv.el.LayoutBounds()
+		}
 	}
 	if best.key.pic != nil && p.Y-box.Y-best.above >= best.textH*best.opened() {
 		return i, best.displayLen(), text.Upstream, true // on its picture

@@ -27,6 +27,8 @@ type Theme struct {
 	CodeFont             string
 	CodeSize             float32
 	Code, CodeBackground style.Color
+	// CodeBlock is what is behind a code block.
+	CodeBlock style.Color
 	// StrongWeight is the weight of strong text.
 	StrongWeight int
 	// Headings are the looks of headings from level 1 to 6.
@@ -80,7 +82,7 @@ func (t Theme) resolve() Theme {
 	}{
 		{&t.Mark, d.Mark}, {&t.Heading, t.Text}, {&t.Caret, d.Caret}, {&t.Selection, d.Selection},
 		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.Code, d.Code},
-		{&t.Match, d.Match}, {&t.MatchCurrent, d.MatchCurrent}, {&t.MatchText, d.MatchText}, {&t.CodeBackground, d.CodeBackground},
+		{&t.Match, d.Match}, {&t.MatchCurrent, d.MatchCurrent}, {&t.MatchText, d.MatchText}, {&t.CodeBackground, d.CodeBackground}, {&t.CodeBlock, defaultCodeBlock},
 	} {
 		if !c.c.IsSet() {
 			*c.c = c.def

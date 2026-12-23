@@ -359,7 +359,7 @@ func (ed *editor) column(width float32) float32 {
 // opened returns how much of the source of a line shows, from 0 to 1.
 func (lv *lineView) opened() float32 {
 	switch {
-	case lv.key.pic == nil:
+	case !lv.key.folds:
 		return 1
 	case lv.key.source:
 		return max(0, min(1+lv.open.x, 1))
@@ -370,17 +370,14 @@ func (lv *lineView) opened() float32 {
 // setHeight takes the line's height from that of its text.
 func (lv *lineView) setHeight(text float32) {
 	lv.textH = text
-	lv.h = lv.above + text
-	if lv.key.pic != nil {
-		lv.h = lv.above + text*lv.opened() + lv.picH
-	}
+	lv.h = lv.above + text*lv.opened() + lv.below
 }
 
 // turnSource has the source of a line go from how much of it showed to
 // what is to.
 func (ed *editor) turnSource(old, lv *lineView) {
 	lv.open = spring{}
-	if old.t == nil || old.key.pic == nil || lv.key.pic == nil || ed.still {
+	if old.t == nil || !old.key.folds || !lv.key.folds || old.info.code != lv.info.code || ed.still {
 		return
 	}
 	lv.open = old.open

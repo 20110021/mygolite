@@ -29,11 +29,14 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		defer ed.drawGap(p, i, lv, r)
 	}
 	open := lv.opened()
+	if lv.info.code != noCode {
+		ed.drawCode(p, lv, r)
+	}
 	if lv.key.pic != nil {
 		ed.drawPicture(p, lv, k.pic, r)
-		if open == 0 {
-			return
-		}
+	}
+	if open == 0 {
+		return
 	}
 	// How far the line is on its way from its last layout, if it is.
 	tr, togo := lv.turn, float32(0)
@@ -79,7 +82,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			c, current = lk.MatchCurrent, m
 		}
 		for _, s := range lv.t.selection(m.start, m.end) {
-			h := min(s.H, lk.lineStyle(lv.info.heading).Size*1.45)
+			h := min(s.H, lk.styleOf(lv.info).Size*1.45)
 			p.Fill(ui.Rect{X: x + s.X - 1, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, c, 3)
 		}
 	}
@@ -142,7 +145,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if k.caret >= 0 && laid(lv.t, lv.display(k.caret)) {
 		cx, cy, ch := ed.caretIn(i, lv)
 		// As high as the text, not as its line.
-		h := min(ch, lk.lineStyle(lv.info.heading).Size*1.3)
+		h := min(ch, lk.styleOf(lv.info).Size*1.3)
 		cy += (ch - h) / 2
 		dx, dy, moving := ed.slideTo(p, id, lv.left+cx, lv.above+cy)
 		if moving {

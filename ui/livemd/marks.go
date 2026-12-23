@@ -74,11 +74,14 @@ type lineInfo struct {
 	// address.
 	image bool
 	dest  string
+	// code is what the line is to a code block, and block where that is.
+	code  codeLine
+	block span
 }
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.image == o.image && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -115,6 +118,7 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 	r.put(r.end, 0, content, 0)
 	r.runes = r.lastEnd()
 	r.readParagraph()
+	r.readCode()
 	return r.lineInfo
 }
 

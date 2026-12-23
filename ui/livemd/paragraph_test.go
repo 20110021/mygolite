@@ -30,7 +30,7 @@ func TestTypedIndentKeys(t *testing.T) {
 		{"他说\n\n|他说", 0, ui.KeyTab, "他说\n\n「|他说"},
 		{"# |一", 0, ui.KeyTab, "# \t|一"},
 		{"- 一\n- |二", 0, ui.KeyTab, "- 一\n  - |二"},
-		{"```\n|x\n```", 0, ui.KeyTab, "```\n\t|x\n```"},
+		{"```\n|x\n```", 0, ui.KeyTab, "```\n    |x\n```"},
 		{"「他|说", shift, ui.KeyTab, "他|说"},
 		{"\t他|说", shift, ui.KeyTab, "他|说"},
 		{"他|说", shift, ui.KeyTab, "他|说"},

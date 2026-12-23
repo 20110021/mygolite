@@ -243,7 +243,7 @@ func (ed *editor) newTurn(old, lv *lineView) *turn {
 // textTurn is newTurn for the text, without its lead's marks.
 func (ed *editor) textTurn(old, lv *lineView) *turn {
 	if old.t == nil || old.key.width != lv.key.width || old.key.gen != lv.key.gen ||
-		old.info.heading != lv.info.heading || old.above != lv.above || old.info.runes > maxTurn || lv.info.runes > maxTurn {
+		old.info.heading != lv.info.heading || old.info.code != lv.info.code || old.above != lv.above || old.info.runes > maxTurn || lv.info.runes > maxTurn {
 		return nil
 	}
 	_, ok1 := textOf(old.t)
