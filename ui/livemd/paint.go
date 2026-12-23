@@ -1,6 +1,8 @@
 package livemd
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,17 +17,40 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	}
 	lv := ed.view(i, r.W)
 	ed.stats.painted++
+	ed.still = p.ReduceMotion()
 	k := ed.paintKeyOf(i, lv)
 	lv.shown = k
 	lk := &ed.look
 	x, y := r.X+lv.left, r.Y+lv.above
+	// How far the line is on its way from its last layout, if it is.
+	tr, togo := lv.turn, float32(0)
+	var parts []part
+	if tr != nil {
+		if tr.since.IsZero() {
+			tr.since = p.Now().Add(-motionStep)
+			tr.from.turn = nil // which its start took over
+		}
+		settle, d := ed.motion().Settle, p.Now().Sub(tr.since)
+		if togo = (spring{x: 1}).after(d, settle).x; d > 2*settle || p.ReduceMotion() {
+			tr, lv.turn = nil, nil
+		} else {
+			for _, q := range tr.parts {
+				parts = append(parts, q.after(d, settle))
+			}
+			p.AnimationFrame()
+		}
+	}
 	// What is behind code.
 	start := 0
 	for _, rn := range lv.runs {
 		if rn.bg.IsSet() {
+			dx := float32(0)
+			if tr != nil {
+				dx = partAt(parts, start).dx.x
+			}
 			for _, s := range lv.t.selection(start, rn.end) {
 				h := min(s.H, lk.size*1.45)
-				p.Fill(ui.Rect{X: x + s.X - 1, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, rn.bg, rn.radius)
+				p.Fill(ui.Rect{X: x + s.X - 1 + dx, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, rn.bg, rn.radius)
 			}
 		}
 		start = rn.end
@@ -44,14 +69,18 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: x + cx, Y: y + cy, W: lk.size * 0.35, H: ch}, sel, 0)
 		}
 	}
-	lv.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
-		p.TextColored(l, x+lx, y+ly, lk.Text, func(c int) (style.Color, bool) {
-			if rn := lv.runAt(r0 + c); rn != nil {
-				return rn.color, true
-			}
-			return style.Color{}, false
+	if tr != nil {
+		ed.drawTurn(p, lv, tr, parts, togo, x, y)
+	} else {
+		lv.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
+			p.TextColored(l, x+lx, y+ly, lk.Text, func(c int) (style.Color, bool) {
+				if rn := lv.runAt(r0 + c); rn != nil {
+					return rn.color, true
+				}
+				return style.Color{}, false
+			})
 		})
-	})
+	}
 	if ed.text.Len() == 0 && ed.compose == "" && ed.opts.Placeholder != "" {
 		pl := ed.ts.Layout(text.Params{Text: ed.opts.Placeholder, Style: lk.lineStyle(0), Width: max(r.W-2*lv.left, 1)})
 		p.Text(pl, x, y, lk.Muted)
@@ -66,7 +95,17 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		cx, cy, ch := ed.caretIn(i, lv)
 		// As high as the text, not as its line.
 		h := min(ch, lk.lineStyle(lv.info.heading).Size*1.3)
-		p.Caret(ui.Rect{X: x + cx, Y: y + cy + (ch-h)/2, W: max(1/p.Scale(), 1), H: h}, lk.Caret, 0, ed.blinkSince, breath)
+		cy += (ch - h) / 2
+		dx, dy, moving := ed.slideTo(p, id, lv.left+cx, lv.above+cy)
+		if moving {
+			p.AnimationFrame()
+		}
+		// A wide one is centered on the line between the letters.
+		w, radius := lk.CaretWidth, float32(0)
+		if w > 1 {
+			radius = w / 2
+		}
+		p.Caret(ui.Rect{X: x + cx + dx - (w-1)/2, Y: y + cy + dy, W: w, H: h}, lk.Caret, radius, ed.blinkSince, breath)
 	}
 }
 
@@ -87,4 +126,51 @@ func (ed *editor) paintKeyOf(i int, lv *lineView) paintKey {
 		k.caret = ed.caret - ps
 	}
 	return k
+}
+
+// drawTurn paints the text of a line on its way, togo of it left: the marks
+// that hide where they were, and then the text, the parts that go as far
+// at a time.
+func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, togo, x, y float32) {
+	color := func(v *lineView, i int) style.Color {
+		if rn := v.runAt(i); rn != nil {
+			return rn.color
+		}
+		return ed.look.Text
+	}
+	paint := func(v *lineView, dx float32, alpha func(i int) float32) {
+		v.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
+			p.TextColored(l, x+lx+dx, y+ly, ed.look.Text, func(c int) (style.Color, bool) {
+				a := alpha(r0 + c)
+				if a == 1 {
+					return color(v, r0+c), true
+				}
+				return color(v, r0+c).Alpha(a), true
+			})
+		})
+	}
+	if len(tr.out) > 0 {
+		paint(tr.from, 0, func(i int) float32 {
+			for _, o := range tr.out {
+				if i >= o[0] && i < o[1] {
+					return togo * togo // gone before the text is over them
+				}
+			}
+			return 0
+		})
+	}
+	var done []float32
+	for _, at := range parts {
+		if slices.Contains(done, at.dx.x) {
+			continue
+		}
+		done = append(done, at.dx.x)
+		paint(lv, at.dx.x, func(i int) float32 {
+			q := partAt(parts, i)
+			if q.dx.x != at.dx.x {
+				return 0
+			}
+			return max(0, min(1-q.gap.x, 1))
+		})
+	}
 }

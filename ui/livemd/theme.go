@@ -11,6 +11,9 @@ type Theme struct {
 	// sight, and Heading that of headings, Text's when unset.
 	Text, Mark, Heading style.Color
 	Caret, Selection    style.Color
+	// CaretWidth is how wide the caret is, in DIPs, its ends round; the
+	// default is 1.75, and 1 is a plain line.
+	CaretWidth float32
 	// Muted is the color of the placeholder.
 	Muted style.Color
 	// CodeFont is the family of code, CodeSize its size beside the
@@ -37,7 +40,8 @@ type HeadingStyle struct {
 var defaultTheme = Theme{
 	Text: style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
 	Caret: style.Palette.Text, Selection: style.Palette.Selection, Muted: style.Palette.TextMuted,
-	CodeFont: "monospace", CodeSize: 0.9, Code: style.Palette.Text, CodeBackground: style.Palette.SurfaceHover,
+	CaretWidth: 1.75,
+	CodeFont:   "monospace", CodeSize: 0.9, Code: style.Palette.Text, CodeBackground: style.Palette.SurfaceHover,
 	StrongWeight: 700,
 	Headings: [6]HeadingStyle{
 		{Size: 1.75, Weight: 700, LineHeight: 1.35, Top: 0.6},
@@ -73,6 +77,7 @@ func (t Theme) resolve() Theme {
 			*c.c = c.def
 		}
 	}
+	or(&t.CaretWidth, d.CaretWidth)
 	or(&t.CodeFont, d.CodeFont)
 	or(&t.CodeSize, d.CodeSize)
 	or(&t.StrongWeight, d.StrongWeight)

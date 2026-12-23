@@ -1,0 +1,410 @@
+package livemd
+
+import (
+	"math"
+	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// What moves in the editor moves as on one spring, damped so that it never
+// swings past its end: it sets off gently, and settles gently. The caret
+// slides to its place, the text makes room for the marks that show and
+// closes over those that hide, and the view follows the caret, all in
+// step; and what is asked to go elsewhere on its way, as while a key
+// repeats, goes on from where it is as fast as it was. None of it waits:
+// the caret is where it is for the keys at once, and the frame that shows
+// a change shows the first step of the way.
+//
+// With the desktop asking for less motion, nothing moves.
+
+// Motion sets how softly things move in an editor.
+type Motion struct {
+	// Settle is how long the caret, the text and the view take to all but
+	// reach their places (95%): 0 for the default, 180 ms.
+	Settle time.Duration
+	// HardText shows what is typed at once, and has the text after it
+	// jump, rather than fade in and slide.
+	HardText bool
+}
+
+const defaultSettle = 180 * time.Millisecond
+
+const (
+	// motionStep is the time the first frame of a motion counts.
+	motionStep = 16 * time.Millisecond
+	// slideLines is how many lines away the caret still slides to its
+	// place: further, the eye does not follow it.
+	slideLines = 12
+	// typedGap is how much a letter typed lacks of its color at first: it
+	// is there at once, and then fills in.
+	typedGap = 0.65
+	// maxTyped is how many runes an edit may put in for them to fade in.
+	maxTyped = 32
+)
+
+func (ed *editor) motion() Motion {
+	var m Motion
+	if ed.opts.Motion != nil {
+		m = ed.opts.Motion()
+	}
+	if m.Settle <= 0 {
+		m.Settle = defaultSettle
+	}
+	return m
+}
+
+// spring is something on its way: how far it is from its place, and how
+// fast that changes, a second.
+type spring struct{ x, v float32 }
+
+// after returns the spring d later, one that settles in settle.
+func (s spring) after(d, settle time.Duration) spring {
+	w := 4.744 / settle.Seconds() // where (1+wt)·e^-wt is 0.05
+	t, x, v := d.Seconds(), float64(s.x), float64(s.v)
+	e, k := math.Exp(-w*t), v+w*x
+	return spring{float32((x + k*t) * e), float32((v - w*k*t) * e)}
+}
+
+// rests reports whether s is all but in its place, and slow, in DIPs.
+func (s spring) rests() bool { return abs32(s.x) < 0.25 && abs32(s.v) < 15 }
+
+// slide is the caret on its way: where it is, in the row of line id, and
+// how far from there it still shows.
+type slide struct {
+	id     uint64
+	cx, cy float32
+	x, y   spring
+	at     time.Time
+	// typed says an edit moved the caret: it slides along its line, and
+	// goes to another at once, its text not swept over.
+	typed bool
+}
+
+// slideTo returns how far from (cx, cy) in line id's row the caret shows
+// in this frame, and whether it is still on its way.
+func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, float32, bool) {
+	s, now := &ed.slide, p.Now()
+	settle, d := ed.motion().Settle, now.Sub(s.at)
+	s.x, s.y, s.at = s.x.after(d, settle), s.y.after(d, settle), now
+	if s.id != id || s.cx != cx || s.cy != cy {
+		var dx, dy float32
+		if from, to := ed.rows[s.id], ed.rows[id]; s.id != 0 && from != nil && to != nil && from.el.Valid() && to.el.Valid() {
+			// Both as this frame has them: a scroll moves the text and the
+			// caret's way with it.
+			a, b := from.el.LayoutBounds(), to.el.LayoutBounds()
+			dx, dy = a.X+s.cx-b.X-cx, a.Y+s.cy-b.Y-cy
+		} else {
+			s.x, s.y = spring{}, spring{}
+		}
+		if s.typed && dy != 0 || abs32(dy) > slideLines*ed.look.size*max(ed.look.lineH, 1.4) {
+			dx, dy, s.x, s.y = 0, 0, spring{}, spring{}
+		}
+		s.x.x += dx
+		s.y.x += dy
+		s.x, s.y = s.x.after(motionStep, settle), s.y.after(motionStep, settle)
+		s.id, s.cx, s.cy = id, cx, cy
+	}
+	if p.ReduceMotion() || s.x.rests() && s.y.rests() {
+		s.x, s.y = spring{}, spring{}
+	}
+	return s.x.x, s.y.x, s.x != spring{} || s.y != spring{}
+}
+
+// glide scrolls the caret's line into view step by step, after a move of
+// the caret near what shows, and reports whether it does.
+func (ed *editor) glide(i int, y, h float32) bool {
+	need, ok := ed.outOfView(i, y, h)
+	if !ok || ed.still || abs32(need) > ed.el.LayoutBounds().H/2 {
+		return false
+	}
+	if need == 0 {
+		return true
+	}
+	if !ed.gliding {
+		ed.gliding, ed.glideNew, ed.glideV = true, true, 0
+	}
+	ed.glideFrom = ed.c.Now()
+	ed.glideLoop.Start()
+	return true
+}
+
+// glideStep is a frame of a glide, and reports whether another follows.
+func (ed *editor) glideStep(f ui.Frame) bool {
+	ed.gliding = ed.gliding && ed.glideOn(f)
+	return ed.gliding
+}
+
+func (ed *editor) glideOn(f ui.Frame) bool {
+	d := f.Delta
+	if ed.glideNew {
+		ed.glideNew, d = false, motionStep
+	}
+	i := ed.caretPara()
+	lv := ed.rows[ed.ids[i]]
+	if lv == nil || lv.t == nil || !ed.focused || ed.dragging {
+		return false
+	}
+	_, y, h := ed.caretIn(i, lv)
+	need, ok := ed.outOfView(i, lv.above+y, h)
+	if !ok || need == 0 {
+		return false
+	}
+	settle := ed.motion().Settle
+	s := spring{need, ed.glideV}.after(d, settle)
+	// A glide that takes long is held up by what scrolls otherwise.
+	last := s.rests() || f.Now.Sub(ed.glideFrom) > 3*settle
+	if last {
+		s = spring{}
+	}
+	ed.glideV = s.v
+	return ed.list.ScrollBy(need-s.x) && !last
+}
+
+// outOfView returns how far the part of line i from y down, h high, is
+// below what shows, or, negative, above, and false where its row is not
+// laid out.
+func (ed *editor) outOfView(i int, y, h float32) (float32, bool) {
+	lv := ed.rows[ed.ids[i]]
+	if lv == nil || !lv.el.Valid() || lv.t == nil {
+		return 0, false
+	}
+	b, eb := lv.el.LayoutBounds(), ed.el.LayoutBounds()
+	if b.H <= 0 {
+		return 0, false
+	}
+	switch top := b.Y + y - eb.Y; {
+	case top < 0:
+		return top, true
+	case top+h > eb.H:
+		return min(top+h-eb.H, top), true
+	}
+	return 0, true
+}
+
+// turn is a line on its way from one layout to the next as marks show or
+// hide: what stays slides, what shows fades in, and what hides fades out.
+type turn struct {
+	// from is the line as it was, and out the marks in it that hide.
+	from *lineView
+	out  [][2]int
+	// parts are the runes of the line as it is, in order.
+	parts []part
+	// since is when the first frame showed it.
+	since time.Time
+}
+
+// part is display runes up to end: dx how far from their place they were as
+// the turn began, and gap what they lacked of their color.
+type part struct {
+	end     int
+	dx, gap spring
+}
+
+// after returns the part d into the turn.
+func (p part) after(d, settle time.Duration) part {
+	p.dx, p.gap = p.dx.after(d, settle), p.gap.after(d, settle)
+	return p
+}
+
+// maxTurn is how long a line may be, in runes, to slide.
+const maxTurn = 4000
+
+// newTurn returns the way from old, the line as it was laid out, to lv, or
+// nil if no mark came or went, or the two are too unlike.
+func (ed *editor) newTurn(old, lv *lineView) *turn {
+	if old.t == nil || old.key.width != lv.key.width || old.key.gen != lv.key.gen ||
+		old.info.heading != lv.info.heading || old.above != lv.above || old.info.runes > maxTurn || lv.info.runes > maxTurn {
+		return nil
+	}
+	_, ok1 := old.t.(plainText)
+	_, ok2 := lv.t.(plainText)
+	if !ok1 || !ok2 {
+		return nil
+	}
+	if old.key.compose != "" || lv.key.compose != "" {
+		return ed.typedTurn(old, lv)
+	}
+	// The runes an edit left are those before and after what it changed.
+	n0, n1 := old.info.runes, lv.info.runes
+	pre, suf := n0, 0
+	if old.info.text != lv.info.text {
+		pre, suf = common(old.info.text, lv.info.text)
+	}
+	tr := &turn{from: old}
+	marks := false
+	// was returns where rune i of the line was, or -1.
+	was := func(i int) int {
+		switch {
+		case i < pre:
+			return i
+		case i >= n1-suf:
+			return i - n1 + n0
+		}
+		return -1
+	}
+	at := 0
+	for _, s := range lv.info.segments {
+		for a := at; a < s.end; {
+			// Runs of the segment that are the edit's or not.
+			b := s.end
+			for _, cut := range [...]int{pre, n1 - suf} {
+				if a < cut && cut < b {
+					b = cut
+				}
+			}
+			if !lv.hides(a) {
+				d0, d1 := lv.display(a), lv.display(b)
+				switch o := was(a); {
+				case o < 0:
+					tr.add(part{end: d1})
+				case old.hides(o):
+					marks = marks || s.role != content
+					tr.add(part{end: d1, gap: spring{x: 1}})
+				default:
+					ed.slideParts(tr, old, lv, old.display(o), d0, d1)
+				}
+			}
+			a = b
+		}
+		at = s.end
+	}
+	at = 0
+	for _, s := range old.info.segments {
+		if s.role != content && !old.hides(at) {
+			// Where it is now, unless the edit took it.
+			i := at
+			if at >= pre {
+				i = at - n0 + n1
+			}
+			if (at < pre || at >= n0-suf) && i < n1 && lv.hides(i) {
+				tr.out = append(tr.out, [2]int{old.display(at), old.display(s.end)})
+				marks = true
+			}
+		}
+		at = s.end
+	}
+	if !marks {
+		return ed.typedTurn(old, lv)
+	}
+	return tr
+}
+
+// typedTurn is newTurn for an edit, or a step of an input method's
+// composition, that changed no marks: what came fades in, and the text
+// after it slides.
+func (ed *editor) typedTurn(old, lv *lineView) *turn {
+	if ed.motion().HardText {
+		return nil
+	}
+	a, b := old.t.(plainText).l.Params.Text, lv.t.(plainText).l.Params.Text
+	n0, n1 := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
+	pre, suf := common(a, b)
+	if n1-suf-pre > maxTyped {
+		return nil
+	}
+	tr := &turn{from: old}
+	ed.slideParts(tr, old, lv, 0, 0, pre)
+	if n1-suf > pre {
+		tr.add(part{end: n1 - suf, gap: spring{x: typedGap}})
+	}
+	ed.slideParts(tr, old, lv, n0-suf, n1-suf, n1)
+	for _, p := range tr.parts {
+		if p.dx != (spring{}) || p.gap != (spring{}) {
+			return tr
+		}
+	}
+	return nil
+}
+
+// slideParts adds display runes d0 to d1 of lv, which old has from o, a
+// visual line at a time: those on the line they were on slide.
+func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
+	for d := d0; d < d1; {
+		_, end, _, _ := lv.t.line(caretBefore(d))
+		_, end0, _, _ := old.t.line(caretBefore(o + d - d0))
+		e := min(d1, end, end0-o+d0)
+		if e <= d {
+			e = d1
+		}
+		// Where they still were on their way, and as fast.
+		q := part{}
+		if was := old.turn; was != nil && !was.since.IsZero() {
+			i := o + d - d0
+			q = was.part(i)
+			if j := q.end; j > i {
+				e = min(e, j-o+d0)
+			}
+			q = q.after(max(ed.c.Now().Sub(was.since), 0), ed.motion().Settle)
+			if q.dx.rests() {
+				q.dx = spring{}
+			}
+			if q.gap.x < 0.02 {
+				q.gap = spring{}
+			}
+		}
+		x1, y1, _ := lv.t.caretAt(caretBefore(d))
+		x0, y0, _ := old.t.caretAt(caretBefore(o + d - d0))
+		q.end = e
+		if q.dx.x += x0 - x1; y0 != y1 {
+			q.dx = spring{}
+		}
+		tr.add(q)
+		d = e
+	}
+}
+
+func (tr *turn) add(p part) {
+	if n := len(tr.parts); n > 0 {
+		if l := &tr.parts[n-1]; l.gap == p.gap && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
+			l.end = p.end
+			return
+		}
+	}
+	tr.parts = append(tr.parts, p)
+}
+
+// part returns the part of display rune i.
+func (tr *turn) part(i int) part { return partAt(tr.parts, i) }
+
+func partAt(parts []part, i int) part {
+	for _, p := range parts {
+		if i < p.end {
+			return p
+		}
+	}
+	return part{}
+}
+
+// hides reports whether rune i of the line does not show.
+func (lv *lineView) hides(i int) bool {
+	for _, h := range lv.hidden {
+		if i >= h.start && i < h.end {
+			return true
+		}
+	}
+	return false
+}
+
+// common returns how many runes a and b start with alike, and then end
+// with.
+func common(a, b string) (pre, suf int) {
+	for a != "" && b != "" {
+		r, n := utf8.DecodeRuneInString(a)
+		if q, m := utf8.DecodeRuneInString(b); q != r || m != n {
+			break
+		}
+		a, b = a[n:], b[n:]
+		pre++
+	}
+	for a != "" && b != "" {
+		r, n := utf8.DecodeLastRuneInString(a)
+		if q, m := utf8.DecodeLastRuneInString(b); q != r || m != n {
+			break
+		}
+		a, b = a[:len(a)-n], b[:len(b)-n]
+		suf++
+	}
+	return pre, suf
+}

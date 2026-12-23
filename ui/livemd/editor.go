@@ -31,6 +31,9 @@ type Options struct {
 	ReadOnly bool
 	// Theme sets how the text looks.
 	Theme Theme
+	// Motion returns how softly things move, asked as they do; nil is the
+	// default.
+	Motion func() Motion
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.
 	OnChange func()
@@ -78,6 +81,15 @@ type editor struct {
 	hasDesired    bool
 	focused       bool
 	reveal        bool // scroll the caret into view
+	// revealSoft glides there: the user moved the caret.
+	revealSoft bool
+	slide      slide
+	glideLoop  *ui.FrameLoop
+	gliding    bool
+	glideNew   bool    // no frame of it yet
+	glideV     float32 // how fast it goes
+	still      bool    // the desktop asks for less motion
+	glideFrom  time.Time
 	// revealHeld keeps the caret where the list holds it rather than
 	// revealing it, after an edit that set the selection.
 	revealHeld bool
@@ -183,6 +195,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if madeEditor != nil {
 		madeEditor(ed)
 	}
+	ed.glideLoop = ui.OnFrame(ed.glideStep)
 	// The editor follows its document.
 	ui.Effect(func() {
 		doc.track()
@@ -320,6 +333,7 @@ func (ed *editor) sync() {
 	if edited || d.anchor != ed.anchor || d.caret != ed.caret {
 		// Typing and moves show the caret a whole blink.
 		ed.restartBlink()
+		ed.slide.typed = edited
 	}
 	ed.anchor, ed.caret = d.anchor, d.caret
 	if d.selVersion != ed.selVersion {
@@ -376,6 +390,9 @@ func (ed *editor) setRevealAt() {
 // asked.
 func (ed *editor) refresh() {
 	ed.setRevealAt()
+	if !ed.focused || ed.anchor != ed.caret {
+		ed.slide.id = 0 // the caret does not show
+	}
 	for id, lv := range ed.rows {
 		if lv.t == nil || !lv.el.Valid() {
 			continue
@@ -393,7 +410,8 @@ func (ed *editor) refresh() {
 		}
 	}
 	if ed.reveal && ed.width > 0 {
-		ed.reveal = false
+		soft := ed.revealSoft && !ed.dragging
+		ed.reveal, ed.revealSoft = false, false
 		i := ed.caretPara()
 		// Whether the list holds the caret's line, where the last frame
 		// showed it.
@@ -401,7 +419,9 @@ func (ed *editor) refresh() {
 		ed.revealHeld = false
 		if lv := ed.view(i, ed.width); !held {
 			_, cy, ch := ed.caretIn(i, lv)
-			ed.list.Reveal(i, lv.above+cy, max(ch, 1))
+			if !soft || !ed.glide(i, lv.above+cy, max(ch, 1)) {
+				ed.list.Reveal(i, lv.above+cy, max(ch, 1))
+			}
 		}
 	}
 	// Views kept for the keys, of lines out of view, go now and then.
@@ -507,7 +527,8 @@ func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
 	}
 	d.unlock()
 	ed.anchor, ed.caret, ed.affinity = anchor, caret, affinity
-	ed.reveal = true
+	ed.slide.typed = false
+	ed.reveal, ed.revealSoft = true, true
 	ed.restartBlink()
 	ed.refresh()
 }

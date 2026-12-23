@@ -1,0 +1,201 @@
+package livemd
+
+import (
+	"image"
+	"image/draw"
+	"image/png"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const frame = 16 * time.Millisecond
+
+// settle lets what moves come to rest.
+func settle(tt *ui.Tester) { tt.Advance(800 * time.Millisecond) }
+
+func TestCaretSlides(t *testing.T) {
+	tt, ed := newTester(t, "one two three\n\nfour five six\n")
+	settle(tt)
+	tt.Key(0, ui.KeyEnd)
+	x := ed.slide.x.x
+	if x >= 0 {
+		t.Fatalf("End: the caret shows %v from its place, want left of it", x)
+	}
+	for range 3 {
+		tt.Advance(frame)
+		if ed.slide.x.x <= x {
+			t.Fatalf("it went from %v to %v", x, ed.slide.x.x)
+		}
+		x = ed.slide.x.x
+	}
+	settle(tt)
+	if ed.slide.x != (spring{}) {
+		t.Errorf("at rest it is %v off", ed.slide.x)
+	}
+	frames := tt.Stats().Frames
+	tt.Advance(200 * time.Millisecond)
+	if n := tt.Stats().Frames - frames; n > 1 {
+		t.Errorf("at rest it took %d frames", n)
+	}
+	// A new line: the caret is there at once.
+	tt.Key(0, ui.KeyEnter)
+	if ed.slide.x.x != 0 || ed.slide.y.x != 0 {
+		t.Errorf("Enter: the caret is %v, %v off", ed.slide.x, ed.slide.y)
+	}
+	// The arrows take it from line to line.
+	tt.Key(0, ui.KeyUp)
+	if ed.slide.y.x <= 0 {
+		t.Errorf("Up: the caret is %v below its place, want more than 0", ed.slide.y)
+	}
+}
+
+func TestMarksTurn(t *testing.T) {
+	tt, ed := newTester(t, "one **two** three\n")
+	settle(tt)
+	lv := ed.rows[ed.ids[0]]
+	for range 4 {
+		tt.Key(0, ui.KeyRight)
+	}
+	tr := lv.turn
+	if tr == nil {
+		t.Fatal("the marks came at once")
+	}
+	if p := tr.part(0); p.gap.x != 0 || p.dx.x != 0 {
+		t.Errorf("before the marks: %+v", p)
+	}
+	if p := tr.part(4); p.gap.x != 1 {
+		t.Errorf("the opening mark: %+v", p)
+	}
+	two, three := tr.part(6), tr.part(12)
+	if two.gap.x != 0 || two.dx.x >= 0 || three.dx.x >= two.dx.x {
+		t.Errorf("the text slides from %v and %v", two.dx.x, three.dx.x)
+	}
+	settle(tt)
+	if lv.turn != nil {
+		t.Error("the line did not come to rest")
+	}
+	tt.Key(0, ui.KeyHome)
+	if tr = lv.turn; tr == nil || len(tr.out) != 2 || tr.part(4).dx.x <= 0 {
+		t.Errorf("the marks did not go: %+v", tr)
+	}
+	settle(tt)
+	// What is typed fades in, and the text after it slides, on from where
+	// it is as more comes.
+	tt.Type("x")
+	if tr = lv.turn; tr == nil || tr.part(0).gap.x != typedGap || tr.part(1).dx.x >= 0 {
+		t.Fatalf("typing: %+v", tr)
+	}
+	one := tr.part(1).dx.x
+	tt.Advance(frame)
+	tt.Type("x")
+	if tr = lv.turn; tr.part(2).dx.x >= one*1.3 || tr.part(0).gap.x <= 0 {
+		t.Errorf("typing on: %+v after %v", tr.parts, one)
+	}
+	ed.opts.Motion = func() Motion { return Motion{HardText: true} }
+	settle(tt)
+	tt.Type("x")
+	if lv.turn != nil {
+		t.Error("with HardText, typing slid the text")
+	}
+}
+
+func TestTypedMarksTurn(t *testing.T) {
+	tt, ed := newTester(t, "")
+	tt.Type("a **b**")
+	settle(tt)
+	tt.Type(" ")
+	if tr := ed.rows[ed.ids[0]].turn; tr == nil || len(tr.out) != 2 {
+		t.Errorf("typing past the construct: %+v", tr)
+	}
+}
+
+func TestViewGlides(t *testing.T) {
+	tt, ed := newTester(t, strings.Repeat("a line of text\n", 60))
+	settle(tt)
+	// How far down the view is, the lines being as high.
+	at := func() float32 {
+		i := ed.caretPara()
+		b := ed.rows[ed.ids[i]].el.LayoutBounds()
+		return float32(i)*b.H - b.Y
+	}
+	still := at()
+	seen := map[float32]bool{}
+	for range 40 {
+		tt.Key(0, ui.KeyDown)
+		for range 6 {
+			seen[at()] = true
+			tt.Advance(frame)
+		}
+	}
+	settle(tt)
+	if at() <= still {
+		t.Fatal("the view did not follow the caret")
+	}
+	if len(seen) < 60 {
+		t.Errorf("the view was at %d places on its way, want steps between lines", len(seen))
+	}
+	i := ed.caretPara()
+	lv := ed.rows[ed.ids[i]]
+	_, y, h := ed.caretIn(i, lv)
+	if need, ok := ed.outOfView(i, lv.above+y, h); !ok || need != 0 {
+		t.Errorf("the caret is %v out of view", need)
+	}
+}
+
+// TestMotionStrip writes the frames of a turn to $LIVEMD_STRIP, to look at.
+func TestMotionStrip(t *testing.T) {
+	path := os.Getenv("LIVEMD_STRIP")
+	if path == "" {
+		t.Skip("LIVEMD_STRIP is not set")
+	}
+	tt, _ := newTester(t, "他抬头看见**远处的灯火**一点点亮起来，有`code`和*很慢*的风。\n", Options{FontSize: 18, LineHeight: 1.8, PaddingX: 16, PaddingY: 6})
+	settle(tt)
+	var shots []*image.RGBA
+	shoot := func() {
+		im := tt.Image()
+		c := image.NewRGBA(image.Rect(0, 0, im.Rect.Dx(), im.Rect.Dy()/8))
+		draw.Draw(c, c.Rect, im, image.Point{}, draw.Src)
+		shots = append(shots, c)
+	}
+	for range 4 {
+		tt.Key(0, ui.KeyRight)
+		settle(tt)
+	}
+	shoot()
+	tt.Key(0, ui.KeyRight)
+	for range 11 {
+		shoot()
+		tt.Advance(frame)
+	}
+	settle(tt)
+	tt.Key(0, ui.KeyHome)
+	for range 11 {
+		shoot()
+		tt.Advance(frame)
+	}
+	settle(tt)
+	for _, c := range []string{"天", "色", "暗"} {
+		tt.Type(c)
+		for range 5 {
+			shoot()
+			tt.Advance(frame)
+		}
+	}
+	w, h := shots[0].Rect.Dx(), shots[0].Rect.Dy()
+	out := image.NewRGBA(image.Rect(0, 0, w, h*len(shots)))
+	for i, s := range shots {
+		draw.Draw(out, image.Rect(0, i*h, w, (i+1)*h), s, image.Point{}, draw.Src)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, out); err != nil {
+		t.Fatal(err)
+	}
+}

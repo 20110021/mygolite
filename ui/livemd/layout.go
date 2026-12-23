@@ -72,6 +72,8 @@ type lineView struct {
 	// The line is h high, its text's box at (left, above).
 	above, left, h float32
 	shown          paintKey
+	// turn is its way here from the layout before, or nil at rest.
+	turn *turn
 }
 
 // hiddenRunes are runes from start to end of a line that do not show. A
@@ -225,7 +227,9 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if lv.t != nil && lv.key == k {
 		return
 	}
-	lv.key = k
+	old := *lv
+	old.info = lv.key.info
+	lv.turn, lv.key = nil, k
 	lk, info := &ed.look, lv.info
 	lv.left, lv.above = ed.margin(width), 0
 	if info.heading > 0 && !k.first {
@@ -235,7 +239,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 
 	var b strings.Builder
 	var spans []text.Span
-	lv.runs, lv.hidden = lv.runs[:0], lv.hidden[:0]
+	lv.runs, lv.hidden = nil, nil // old has them
 	end := 0
 	add := func(s string, l looks, mark bool) {
 		if s == "" {
@@ -295,6 +299,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		_, _, h = ed.ts.Metrics(ts)
 	}
 	lv.h = lv.above + h
+	lv.turn = ed.newTurn(&old, lv)
 }
 
 // margin returns the room left and right of the text in rows of width.
@@ -304,4 +309,9 @@ func (ed *editor) margin(width float32) float32 {
 		m = max(m, (width-ed.opts.MaxWidth)/2)
 	}
 	return m
+}
+
+// caretBefore is the caret before display rune i.
+func caretBefore(i int) text.CaretPosition {
+	return text.CaretPosition{Index: i, Affinity: text.Downstream}
 }
