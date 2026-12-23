@@ -54,6 +54,71 @@ func TestCaretSlides(t *testing.T) {
 	}
 }
 
+// While a key repeats, the caret goes in step with the text after it.
+func TestCaretKeepsStep(t *testing.T) {
+	tt, ed := newTester(t, "他沿着海边走了很久很久他沿着海边走了很久很久\n")
+	ed.setSel(15, 15, 0)
+	settle(tt)
+	for n := range 5 {
+		tt.Key(0, ui.KeyBackspace)
+		for k := range 5 {
+			lv := ed.rows[ed.ids[0]]
+			tr := lv.turn
+			if tr == nil {
+				t.Fatalf("deletion %d, frame %d: the text is at rest", n, k)
+			}
+			dx := tr.part(lv.displayLen()-1).after(ed.c.Now().Sub(tr.since), defaultSettle).dx.x
+			if x := ed.slide.x.x; abs32(x-dx) > 0.05 {
+				t.Errorf("deletion %d, frame %d: the caret is %v off, the text %v", n, k, x, dx)
+			}
+			tt.Frame()
+		}
+	}
+}
+
+// The caret slides along its line wherever the line is, as after a scroll.
+func TestCaretSlidesAnywhere(t *testing.T) {
+	tt, ed := newTester(t, strings.Repeat("一段文字，有一些字。\n\n", 40)+"```\ncode here\n```\n")
+	for i := range ed.text.ParagraphCount() {
+		if i%2 == 1 && i < 80 || i == 80 || i > 81 {
+			continue
+		}
+		at := ed.text.paraStart(i) + 5
+		ed.setSel(at, at, 0)
+		settle(tt)
+		for _, by := range []float32{0, 0.37, 7.13} {
+			tt.Scroll(ui.Point{X: 100, Y: 100}, 0, by)
+			settle(tt)
+			tt.Type("a")
+			if ed.slide.x.x >= 0 {
+				t.Errorf("line %d: typed, the caret is there at once", i)
+			}
+			settle(tt)
+			tt.Key(0, ui.KeyBackspace)
+			if ed.slide.x.x <= 0 {
+				t.Errorf("line %d: deleted, the caret is there at once", i)
+			}
+			settle(tt)
+		}
+	}
+}
+
+// Composing shows the caret, as typing does, wherever its blink was.
+func TestCaretShowsComposing(t *testing.T) {
+	tt, ed := newTester(t, "一段文字。\n")
+	ed.setSel(3, 3, 0)
+	for range 8 {
+		tt.Advance(170 * time.Millisecond)
+		for i, s := range []string{"n", "ni", "n", ""} {
+			tt.Compose(s, len(s))
+			if lv := ed.rows[ed.ids[0]]; lv.shown.caret < 0 {
+				t.Errorf("step %d: the caret is hidden", i)
+			}
+			tt.Advance(170 * time.Millisecond)
+		}
+	}
+}
+
 func TestMarksTurn(t *testing.T) {
 	tt, ed := newTester(t, "one **two** three\n")
 	settle(tt)

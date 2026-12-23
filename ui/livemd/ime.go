@@ -230,6 +230,7 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	selected.Start = ui.UTF16Len(s[:ui.UTF16ByteOffset(s, max(0, min(selected.Start, n)))])
 	selected.End = ui.UTF16Len(s[:ui.UTF16ByteOffset(s, max(0, min(selected.End, n)))])
 	ed.setCompose(s, utf8.RuneCountInString(s[:ui.UTF16ByteOffset(s, selected.End)]))
+	ed.restartBlink() // as typing does
 	ed.composeSelected = selected
 	ed.reveal = true
 	ed.refresh()

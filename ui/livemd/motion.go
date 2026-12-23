@@ -34,6 +34,9 @@ const defaultSettle = 180 * time.Millisecond
 const (
 	// motionStep is the time the first frame of a motion counts.
 	motionStep = 16 * time.Millisecond
+	// motionGap is how long after its last frame the caret still goes on
+	// from there.
+	motionGap = 100 * time.Millisecond
 	// slideLines is how many lines away the caret still slides to its
 	// place: further, the eye does not follow it.
 	slideLines = 12
@@ -87,8 +90,14 @@ type slide struct {
 func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, float32, bool) {
 	s, now := &ed.slide, p.Now()
 	settle, d := ed.motion().Settle, now.Sub(s.at)
-	s.x, s.y, s.at = s.x.after(d, settle), s.y.after(d, settle), now
+	s.at = now
 	if s.id != id || s.cx != cx || s.cy != cy {
+		// One on its way turns to its new place within this frame's step:
+		// a step more would show each time a key repeats. One at rest, or
+		// out of view for a while, sets off.
+		if s.x == (spring{}) && s.y == (spring{}) || d > motionGap {
+			s.x, s.y, d = s.x.after(d, settle), s.y.after(d, settle), motionStep
+		}
 		var dx, dy float32
 		if from, to := ed.rows[s.id], ed.rows[id]; s.id != 0 && from != nil && to != nil && from.el.Valid() && to.el.Valid() {
 			// Both as this frame has them: a scroll moves the text and the
@@ -98,14 +107,15 @@ func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, fl
 		} else {
 			s.x, s.y = spring{}, spring{}
 		}
-		if s.typed && dy != 0 || abs32(dy) > slideLines*ed.look.rowHeight() {
+		// The same line may be off by a rounding error.
+		if s.typed && abs32(dy) >= 1 || abs32(dy) > slideLines*ed.look.rowHeight() {
 			dx, dy, s.x, s.y = 0, 0, spring{}, spring{}
 		}
 		s.x.x += dx
 		s.y.x += dy
-		s.x, s.y = s.x.after(motionStep, settle), s.y.after(motionStep, settle)
 		s.id, s.cx, s.cy = id, cx, cy
 	}
+	s.x, s.y = s.x.after(d, settle), s.y.after(d, settle)
 	if p.ReduceMotion() || s.x.rests() && s.y.rests() {
 		s.x, s.y = spring{}, spring{}
 	}
