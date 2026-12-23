@@ -1383,6 +1383,10 @@ func (p *blockParser) checkOpenBlocks(allMatched *bool) (int, bool) {
 		switch b.Kind {
 		case Quote:
 			matched = p.blockQuotePrefix()
+			if matched {
+				// A line of it without text is its too.
+				b.End = p.lineStart + len(p.ln)
+			}
 		case Item:
 			if w := int(b.parse.markerOffset + b.parse.padding); p.indent >= w {
 				p.advanceOffset(w, true)
@@ -1477,6 +1481,7 @@ func (p *blockParser) openNewBlocks(container *int, allMatched bool) {
 				p.advanceOffset(1, true)
 			}
 			*container = p.addChild(cont, Quote, start)
+			d.blocks[*container].End = p.lineStart + len(p.ln)
 
 		case !indented && c == '#' && func() bool { n = scanATXStart(p.ln, p.firstNonspace); return n > 0 }():
 			start := p.lineStart + p.firstNonspace
