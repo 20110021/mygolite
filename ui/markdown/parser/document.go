@@ -239,6 +239,15 @@ type Block struct {
 	labels []string
 }
 
+// Indent returns how many columns an item's marker and the spaces around it
+// take, which the lines that go on with the item are indented by.
+func (b *Block) Indent() int {
+	if b.Kind != Item {
+		return 0
+	}
+	return int(b.parse.markerOffset + b.parse.padding)
+}
+
 // seg is a line of a leaf block's content: pad spaces (from a tab partly
 // consumed by indentation), the source's bytes [start, end), and a
 // newline unless cell.

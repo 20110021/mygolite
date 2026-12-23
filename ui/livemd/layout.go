@@ -2,6 +2,7 @@ package livemd
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,6 +91,7 @@ type hiddenRunes struct {
 type layKey struct {
 	info      *lineInfo
 	revealed  revealed
+	lead      bool // its marks show
 	compose   string
 	composeAt int
 	width     float32
@@ -203,7 +205,7 @@ func (ed *editor) read(lv *lineView, p int) {
 	info := readLine(ed.doc.parsed(), s, at)
 	if lv.info != nil && lv.info.same(info) {
 		// It may have moved in the source.
-		lv.info.groups = info.groups
+		lv.info.groups, lv.info.levels, lv.info.start = info.groups, info.levels, info.start
 	} else {
 		lv.info = info
 	}
@@ -215,7 +217,7 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	ed.read(lv, p)
 	k := layKey{info: lv.info, revealed: revealed{-1, -1, -1}, width: width, gen: ed.lookGen, first: p == 0}
 	if ed.revealAt >= 0 {
-		k.revealed = lv.info.reveal(ed.revealAt)
+		k.revealed, k.lead = lv.info.reveal(ed.revealAt), lv.info.inLead(ed.revealAt)
 	}
 	if ed.compose != "" && ed.caretPara() == p {
 		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
@@ -238,6 +240,16 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		lv.above = lk.size * lk.Headings[info.heading-1].Top
 	}
 	w := max(width-2*lv.left-1, 1)
+	var hung *hungText
+	if len(info.levels) > 0 {
+		at := -1
+		if k.compose != "" {
+			at = k.composeAt
+		}
+		hung = ed.hang(info, k.compose, at)
+		w = max(w-hung.x, min(w, 8*lk.size))
+	}
+	body, _ := bodyOf(lv.t)
 
 	var b strings.Builder
 	var spans []text.Span
@@ -283,24 +295,40 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 
 	ts := lk.lineStyle(info.heading)
 	params := text.Params{Text: b.String(), Style: ts, Width: w, KeepSpaces: true}
+	if hung != nil && hung.n > 0 {
+		params.Text = params.Text[runeOffset(params.Text, hung.n):]
+		end -= hung.n
+		spans = slices.DeleteFunc(spans, func(s text.Span) bool { return s.End <= hung.n })
+		for i := range spans {
+			spans[i].End -= hung.n
+		}
+	}
 	if len(spans) > 0 {
 		params.Spans = text.EncodeSpans(spans)
 	}
 	if end > chunkRunes && !directional(params.Text) {
 		y, at := ed.layGoal(lv, p)
-		ct := ed.layChunks(lv.t, params, spans, y, at)
+		if hung != nil {
+			at -= hung.n
+		}
+		ct := ed.layChunks(body, params, spans, y, at)
 		ct.grown = func() { ed.grew(lv, ct) }
-		lv.t = ct
+		body = ct
 		if ct.rest != nil {
 			ed.catchUpIn(catchUpWait)
 		}
 	} else {
-		if pl, ok := lv.t.(plainText); ok && pl.l.Params.Text == params.Text && pl.l.Params.Spans == params.Spans && pl.l.Params.Style == params.Style {
-			lv.t = plainText{ed.ts.LayoutFrom(pl.l, params)} // only its lines break again
+		if pl, ok := body.(plainText); ok && pl.l.Params.Text == params.Text && pl.l.Params.Spans == params.Spans && pl.l.Params.Style == params.Style {
+			body = plainText{ed.ts.LayoutFrom(pl.l, params)} // only its lines break again
 		} else {
-			lv.t = plainText{ed.ts.Layout(params)}
+			body = plainText{ed.ts.Layout(params)}
 		}
 		ed.stats.laid++
+	}
+	lv.t = body
+	if hung != nil {
+		hung.beside(body)
+		lv.t = hung
 	}
 	_, h := lv.t.size()
 	if h <= 0 {
@@ -335,14 +363,14 @@ func (ed *editor) layGoal(lv *lineView, p int) (y float32, at int) {
 // grew takes the height of a line whose text ct got another, as more of it
 // was laid out.
 func (ed *editor) grew(lv *lineView, ct *chunkText) {
-	if lv.t != ct {
+	if chunksOf(lv.t) != ct {
 		return
 	}
 	lv.h = lv.above + ct.h
 	if ed.inPass {
 		// Rows are being laid out or painted: with the next frame.
 		ed.c.After(0, func() {
-			if lv.t == ct && lv.el.Valid() {
+			if chunksOf(lv.t) == ct && lv.el.Valid() {
 				lv.el.Relayout()
 			}
 		})
@@ -379,7 +407,7 @@ func (ed *editor) stopCatchUp() {
 func (ed *editor) catchUp() {
 	ed.catchUpCancel = nil
 	for _, lv := range ed.rows {
-		if ct, ok := lv.t.(*chunkText); ok && ct.rest != nil {
+		if ct := chunksOf(lv.t); ct != nil && ct.rest != nil {
 			at := ct.rest.at
 			ct.layPast(at)
 			ed.catchUpIn(catchUpEvery)

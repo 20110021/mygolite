@@ -16,6 +16,9 @@ type Theme struct {
 	CaretWidth float32
 	// Muted is the color of the placeholder.
 	Muted style.Color
+	// QuoteBar is the color of the bar beside a quote. The markers of
+	// lists are Muted.
+	QuoteBar style.Color
 	// CodeFont is the family of code, CodeSize its size beside the
 	// text's, Code its color and CodeBackground what is behind it.
 	CodeFont             string
@@ -38,7 +41,8 @@ type HeadingStyle struct {
 }
 
 var defaultTheme = Theme{
-	Text: style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
+	QuoteBar: style.Palette.TextMuted.Alpha(0.35),
+	Text:     style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
 	Caret: style.Palette.Text, Selection: style.Palette.Selection, Muted: style.Palette.TextMuted,
 	CaretWidth: 1.75,
 	CodeFont:   "monospace", CodeSize: 0.9, Code: style.Palette.Text, CodeBackground: style.Palette.SurfaceHover,
@@ -71,7 +75,7 @@ func (t Theme) resolve() Theme {
 		def style.Color
 	}{
 		{&t.Mark, d.Mark}, {&t.Heading, t.Text}, {&t.Caret, d.Caret}, {&t.Selection, d.Selection},
-		{&t.Muted, d.Muted}, {&t.Code, d.Code}, {&t.CodeBackground, d.CodeBackground},
+		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.Code, d.Code}, {&t.CodeBackground, d.CodeBackground},
 	} {
 		if !c.c.IsSet() {
 			*c.c = c.def

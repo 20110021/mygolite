@@ -191,6 +191,8 @@ type turn struct {
 	out  [][2]int
 	// parts are the runes of the line as it is, in order.
 	parts []part
+	// lead says the marks of its lead come or go too.
+	lead bool
 	// since is when the first frame showed it.
 	since time.Time
 }
@@ -214,12 +216,24 @@ const maxTurn = 4000
 // newTurn returns the way from old, the line as it was laid out, to lv, or
 // nil if no mark came or went, or the two are too unlike.
 func (ed *editor) newTurn(old, lv *lineView) *turn {
+	tr := ed.textTurn(old, lv)
+	if old.t != nil && old.key.lead != lv.key.lead && old.key.gen == lv.key.gen && old.info.lead() > 0 && lv.info.lead() > 0 {
+		if tr == nil {
+			tr = &turn{from: old}
+		}
+		tr.lead = true
+	}
+	return tr
+}
+
+// textTurn is newTurn for the text, without its lead's marks.
+func (ed *editor) textTurn(old, lv *lineView) *turn {
 	if old.t == nil || old.key.width != lv.key.width || old.key.gen != lv.key.gen ||
 		old.info.heading != lv.info.heading || old.above != lv.above || old.info.runes > maxTurn || lv.info.runes > maxTurn {
 		return nil
 	}
-	_, ok1 := old.t.(plainText)
-	_, ok2 := lv.t.(plainText)
+	_, ok1 := textOf(old.t)
+	_, ok2 := textOf(lv.t)
 	if !ok1 || !ok2 {
 		return nil
 	}
@@ -298,7 +312,8 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 	if ed.motion().HardText {
 		return nil
 	}
-	a, b := old.t.(plainText).l.Params.Text, lv.t.(plainText).l.Params.Text
+	a, _ := textOf(old.t)
+	b, _ := textOf(lv.t)
 	n0, n1 := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
 	pre, suf := common(a, b)
 	if n1-suf-pre > maxTyped {

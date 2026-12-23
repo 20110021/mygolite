@@ -30,6 +30,8 @@ const (
 	prefix
 	// faint marks always show, as the line under a setext heading.
 	faint
+	// lead marks start a line of a quote or a list (lead.go).
+	lead
 	// never is what no one is to see: a stray carriage return.
 	never
 )
@@ -60,16 +62,22 @@ type lineInfo struct {
 	// of constructs in one another are of the outermost's, so that they
 	// show together.
 	groups []span
+	// levels are the quotes and the items the line is in, from the
+	// outermost, and start the byte of the source it starts at.
+	levels []level
+	start  int
 }
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments)
+	return l.heading == o.heading && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
 // readLine returns how a line of md reads: text, which starts at byte start.
 func readLine(md *parser.Document, text string, start int) *lineInfo {
-	r := lineReader{md: md, start: start, end: start + len(text), lineInfo: &lineInfo{text: text}}
+	r := lineReader{md: md, end: start + len(text), lineInfo: &lineInfo{text: text, start: start}}
+	r.readLevels()
 	// The last block that starts at or before the line is the deepest one
 	// that may hold its start; those after it start within the line.
 	i := sort.Search(md.Len(), func(i int) bool { return md.Block(i).Start > start }) - 1
@@ -119,9 +127,9 @@ func atxPrefix(s string, level int) int {
 // lineReader cuts a line in segments, in order.
 type lineReader struct {
 	*lineInfo
-	md         *parser.Document
-	start, end int // the line's bytes in the source
-	at         int // the bytes of the line in segments so far
+	md  *parser.Document
+	end int // the line's bytes in the source are from start to it
+	at  int // the bytes of the line in segments so far
 }
 
 func (l *lineInfo) lastEnd() int {

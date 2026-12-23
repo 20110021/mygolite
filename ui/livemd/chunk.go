@@ -279,15 +279,19 @@ func (t *chunkText) layDown(y float32) { t.layTo(func(r *rest) bool { return r.y
 
 // layAll lays out what is left of a line.
 func layAll(t lineText) {
-	if ct, ok := t.(*chunkText); ok {
+	if ct := chunksOf(t); ct != nil {
 		ct.layTo(func(*rest) bool { return false })
 	}
 }
 
 // laid reports whether display rune i of a line is laid out.
 func laid(t lineText, i int) bool {
-	ct, ok := t.(*chunkText)
-	return !ok || ct.rest == nil || i < ct.rest.at
+	ct := chunksOf(t)
+	if ct == nil || ct.rest == nil {
+		return true
+	}
+	_, n := bodyOf(t)
+	return i-n < ct.rest.at
 }
 
 func (t *chunkText) size() (float32, float32) { return t.w, t.h }

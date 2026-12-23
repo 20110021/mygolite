@@ -15,7 +15,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	}
 	defer ed.pass()()
 	lv := ed.view(i, r.W)
-	if ct, ok := lv.t.(*chunkText); ok && ct.rest != nil {
+	if ct := chunksOf(lv.t); ct != nil && ct.rest != nil {
 		v := p.Visible()
 		ct.layDown(v.Y + v.H - r.Y - lv.above)
 	}
@@ -42,6 +42,10 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			}
 			p.AnimationFrame()
 		}
+	}
+	hung, _ := lv.t.(*hungText)
+	if hung != nil {
+		ed.drawBars(p, hung, r, x)
 	}
 	// What is behind code.
 	start := 0
@@ -71,6 +75,16 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			cx, cy, ch := ed.caretAt(lv, lv.displayLen(), text.Upstream)
 			p.Fill(ui.Rect{X: x + cx, Y: y + cy, W: lk.size * 0.35, H: ch}, sel, 0)
 		}
+	}
+	if hung != nil {
+		marks := float32(0)
+		if lv.key.lead {
+			marks = 1
+		}
+		if tr != nil && tr.lead {
+			marks = abs32(marks - max(0, min(togo, 1)))
+		}
+		ed.drawLead(p, hung, marks, x, y)
 	}
 	if tr != nil {
 		ed.drawTurn(p, lv, tr, parts, togo, x, y)

@@ -235,6 +235,9 @@ func (ed *editor) lineEdges() (int, int) {
 	ps := ed.text.paraStart(i)
 	lv := ed.view(i, ed.layWidth())
 	s, e, _, _ := lv.t.line(text.CaretPosition{Index: lv.display(ed.caret - ps), Affinity: ed.affinity})
+	if n := lv.display(lv.info.lead()); s == 0 && lv.display(ed.caret-ps) > n {
+		s = n // and then before the marks
+	}
 	s, e = lv.undisplay(s), lv.undisplay(e)
 	n := ed.text.paraLen(i)
 	if e < n && e > s {
@@ -524,6 +527,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			ed.deleteRange(ed.prevWord(ed.caret), ed.caret, false)
 		case m != 0:
 			return false
+		case ed.unmark():
 		case ed.caret > ps && text.IsCombiningMark(ed.runeAt(ed.caret-1)):
 			ed.deleteRange(ed.caret-1, ed.caret, true)
 		case ed.caret > 0:
@@ -551,7 +555,11 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			return false
 		}
 		ed.commitCompose()
-		ed.insert("\n")
+		if shift {
+			ed.insert("\n")
+		} else {
+			ed.newline()
+		}
 		return true
 	case ui.KeyTab:
 		if m != 0 || shift {
