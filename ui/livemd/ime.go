@@ -44,7 +44,11 @@ func (ed *editor) dropCompose() {
 func (ed *editor) imeReplace(a, z int, s string) {
 	d := ed.doc
 	d.join = ed.imeEdit && ed.imeStep
-	ed.replace(a, z, s, false)
+	if s == "" && a != z {
+		ed.erase(a, z, false)
+	} else {
+		ed.write(a, z, s, false)
+	}
 	d.join = false
 	if ed.imeEdit {
 		ed.imeStep = true

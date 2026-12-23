@@ -501,6 +501,14 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		if m == ui.Cmd {
 			return ed.editCommand("selectAll")
 		}
+	case ui.KeyB, ui.KeyI:
+		if m != ui.Cmd || shift {
+			break
+		}
+		if key == ui.KeyB {
+			return ed.editCommand("bold")
+		}
+		return ed.editCommand("italic")
 	case ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ, ui.KeyY:
 		if m != ui.Cmd {
 			break
@@ -570,6 +578,16 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			return false
 		}
 		ed.commitCompose()
+		if a, z := ed.selection(); a == z {
+			// Emphasis that ends, or starts, here stays in its line.
+			i := ed.doc.runeAfterMarks(a)
+			if i == a {
+				i = ed.doc.runeBeforeMarks(a)
+			}
+			if i != a {
+				ed.setSel(i, i, text.Downstream)
+			}
+		}
 		if shift {
 			ed.insert("\n")
 		} else {

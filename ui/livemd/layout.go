@@ -94,6 +94,7 @@ type layKey struct {
 	lead      bool // its marks show
 	compose   string
 	composeAt int
+	composeAs looks // how it reads
 	width     float32
 	gen       uint32
 	first     bool
@@ -228,6 +229,10 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	}
 	if ed.compose != "" && ed.caretPara() == p {
 		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
+		var asked bool
+		if k.composeAs, asked = ed.asked(); !asked {
+			k.composeAs = lv.info.typing(k.composeAt)
+		}
 	}
 	return k
 }
@@ -278,7 +283,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	if k.compose != "" {
 		composeAt = k.composeAt
 		if composeAt == 0 {
-			add(k.compose, info.typing(0), false)
+			add(k.compose, k.composeAs, false)
 		}
 	}
 	rest, at := info.text, 0
@@ -294,7 +299,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		if composeAt > at && composeAt <= s.end {
 			cut := runeOffset(piece, composeAt-at)
 			add(piece[:cut], s.look, mark)
-			add(k.compose, info.typing(composeAt), false)
+			add(k.compose, k.composeAs, false)
 			piece = piece[cut:]
 		}
 		add(piece, s.look, mark)

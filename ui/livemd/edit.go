@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // Every edit of the editor goes through its document, as one of its steps
@@ -21,9 +22,14 @@ func (ed *editor) changed() {
 // replace replaces the runes from start to end with s, and puts the caret
 // after it.
 func (ed *editor) replace(start, end int, s string, typing bool) {
+	ed.edit(func() { ed.doc.replace(start, end, s, typing) })
+}
+
+// edit has fn change the document, and shows the caret where it leaves it.
+func (ed *editor) edit(fn func()) {
 	before := ed.doc.version
 	ed.doc.lock()
-	ed.doc.replace(start, end, s, typing)
+	fn()
 	ed.doc.unlock()
 	ed.affinity = text.Downstream
 	ed.hasDesired = false
@@ -44,14 +50,27 @@ func (ed *editor) insert(s string) {
 		return
 	}
 	a, z := ed.selection()
-	ed.replace(a, z, s, a == z && utf8.RuneCountInString(s) == 1 && s != "\n")
+	ed.write(a, z, s, a == z && utf8.RuneCountInString(s) == 1 && s != "\n")
 }
 
 // deleteRange deletes the runes from a to z.
 func (ed *editor) deleteRange(a, z int, typing bool) {
 	if a != z && !ed.opts.ReadOnly {
-		ed.replace(min(a, z), max(a, z), "", typing)
+		ed.erase(min(a, z), max(a, z), typing)
 	}
+}
+
+// erase deletes the runes from a to z, and the marks of what they leave
+// empty: what is typed there next reads as they did.
+func (ed *editor) erase(a, z int, typing bool) {
+	from, to, marks := ed.doc.withMarks(a, z)
+	if !marks {
+		ed.replace(a, z, "", typing)
+		return
+	}
+	look := ed.typing()
+	ed.replace(from, to, "", typing)
+	ed.typeAs(look)
 }
 
 // commitCompose puts the composition into the text, as part of the step of
@@ -97,6 +116,10 @@ func (ed *editor) editCommand(name string) bool {
 		}
 	case "selectAll":
 		ed.setSel(0, ed.text.Len(), text.Downstream)
+	case "bold":
+		ed.toggle(strong, parser.Strong)
+	case "italic":
+		ed.toggle(emphasis, parser.Emphasis)
 	case "undo", "redo":
 		before := ed.doc.version
 		if name == "redo" {
@@ -114,7 +137,7 @@ func (ed *editor) editCommand(name string) bool {
 
 func known(name string) bool {
 	switch name {
-	case "copy", "cut", "delete", "paste", "pasteAndMatchStyle", "selectAll", "undo", "redo":
+	case "copy", "cut", "delete", "paste", "pasteAndMatchStyle", "selectAll", "undo", "redo", "bold", "italic":
 		return true
 	}
 	return false
@@ -134,7 +157,7 @@ func (ed *editor) canCommand(name string) bool {
 	switch name {
 	case "cut", "delete":
 		return ed.anchor != ed.caret
-	case "paste", "pasteAndMatchStyle":
+	case "paste", "pasteAndMatchStyle", "bold", "italic":
 		return true
 	case "undo":
 		return ed.compose != "" || len(ed.doc.undo) > 0
@@ -144,7 +167,7 @@ func (ed *editor) canCommand(name string) bool {
 	return false
 }
 
-// Command takes a command of the Edit menu, as ui.TextClient's commander:
+// Command takes a command of the Edit menu, or Bold or Italic of the Format menu, as ui.TextClient's commander:
 // it reports whether it acts now, and does it when run is set.
 func (ed *editor) Command(name string, run bool) bool {
 	ed.sync()

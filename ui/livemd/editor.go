@@ -101,6 +101,7 @@ type editor struct {
 	desiredX      float32
 	hasDesired    bool
 	focused       bool
+	typed         typed
 	reveal        bool // scroll the caret into view
 	// revealSoft glides there: the user moved the caret.
 	revealSoft bool
@@ -630,7 +631,7 @@ func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
 	}
 	d.unlock()
 	ed.anchor, ed.caret, ed.affinity = anchor, caret, affinity
-	ed.slide.typed = false
+	ed.slide.typed, ed.typed = false, typed{}
 	ed.reveal, ed.revealSoft = true, true
 	ed.restartBlink()
 	ed.refresh()
