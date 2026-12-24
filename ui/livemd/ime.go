@@ -206,6 +206,10 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	if s == "" && r == nil && ed.compose == "" && !ed.imeEdit {
 		return
 	}
+	if r == nil {
+		ed.placeCaret()
+	}
+	ed.quiet = false
 	if ed.compose == "" || r != nil {
 		a, z := ed.selection()
 		if r != nil {

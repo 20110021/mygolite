@@ -19,6 +19,15 @@ func (ed *editor) changed() {
 	}
 }
 
+// act notes that the user did something in the text: the marks at the caret
+// show from then on.
+func (ed *editor) act() {
+	if ed.quiet {
+		ed.quiet = false
+		ed.refresh()
+	}
+}
+
 // replace replaces the runes from start to end with s, and puts the caret
 // after it.
 func (ed *editor) replace(start, end int, s string, typing bool) {
@@ -28,6 +37,7 @@ func (ed *editor) replace(start, end int, s string, typing bool) {
 // edit has fn change the document, and shows the caret where it leaves it.
 func (ed *editor) edit(fn func()) {
 	before := ed.doc.version
+	ed.quiet = false
 	ed.doc.lock()
 	fn()
 	ed.doc.unlock()
@@ -46,6 +56,9 @@ func (ed *editor) insert(s string) {
 		return
 	}
 	s = normalizeNewlines(s)
+	if s != "\n" {
+		ed.placeCaret()
+	}
 	if ed.unindented(s) {
 		return
 	}
@@ -115,6 +128,8 @@ func (ed *editor) editCommand(name string) bool {
 			break
 		}
 		if s := ed.c.Clipboard().Text(); s != "" {
+			ed.placeCaret()
+			a, z = ed.selection()
 			ed.replace(a, z, normalizeNewlines(s), false)
 		}
 	case "selectAll":
@@ -176,8 +191,10 @@ func (ed *editor) canCommand(name string) bool {
 // it reports whether it acts now, and does it when run is set.
 func (ed *editor) Command(name string, run bool) bool {
 	ed.sync()
-	if !run {
+	if !run || !ed.canCommand(name) {
 		return ed.canCommand(name)
 	}
-	return ed.canCommand(name) && ed.editCommand(name)
+	took := ed.editCommand(name)
+	ed.act()
+	return took
 }

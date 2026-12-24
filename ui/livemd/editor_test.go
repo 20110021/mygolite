@@ -73,6 +73,8 @@ func TestMarksShowAtTheCaret(t *testing.T) {
 func TestArrowsGoThroughMarks(t *testing.T) {
 	src := "# a **b**\n前**粗**后`c`***x***\n\n尾"
 	tt, ed := newTester(t, src)
+	ed.doc.SetSelection(0, 0) // the marks there show
+	tt.Frame()
 	n := ed.text.Len()
 	for i := 0; i <= n; i++ {
 		if ed.caret != i {

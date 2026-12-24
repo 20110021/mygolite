@@ -348,6 +348,9 @@ func (ed *editor) key(k ui.KeyEvent) bool {
 	ed.sync()
 	took := ed.keyDown(k.Key, k.Mods)
 	ed.sync()
+	if took {
+		ed.act()
+	}
 	return took
 }
 

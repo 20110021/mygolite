@@ -154,6 +154,9 @@ type editor struct {
 	// marks: the caret's, or -1 without the focus. It stays while a drag
 	// selects, so that the text does not move under the pointer.
 	revealAt int
+	// quiet says that the user has done nothing in the text yet: a document
+	// opens to be read, without the marks where its caret happens to be.
+	quiet bool
 
 	// An input method's composition at the caret, its caret composeCaret
 	// runes in, and composeSelected what it selects in it, in UTF-16
@@ -215,7 +218,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		panic("livemd: Editor requires a non-nil Document")
 	}
 	c := ui.Current()
-	ed := &editor{doc: doc, c: c, ts: c.TextSystem(), views: map[uint64]*lineView{}, rows: map[uint64]*lineView{}, revealAt: -1, gap: -1, dropped: -1}
+	ed := &editor{doc: doc, c: c, ts: c.TextSystem(), views: map[uint64]*lineView{}, rows: map[uint64]*lineView{}, revealAt: -1, quiet: true, gap: -1, dropped: -1}
 	if len(options) > 0 {
 		ed.opts = options[0]
 	}
@@ -481,8 +484,9 @@ func (ed *editor) sync() {
 	}
 	ed.anchor, ed.caret = d.anchor, d.caret
 	if d.selVersion != ed.selVersion {
-		// The app set the selection.
+		// The app set the selection, or, with the text, opened another.
 		ed.selVersion = d.selVersion
+		ed.quiet = ed.quiet && edited && len(d.undo) == 0
 		ed.affinity = text.Downstream
 		ed.hasDesired = false
 		ed.dropCompose()
@@ -529,7 +533,7 @@ func (ed *editor) setRevealAt() {
 	switch {
 	case hidden:
 		ed.revealAt = at
-	case !ed.focused || ed.opts.ReadOnly:
+	case !ed.focused || ed.opts.ReadOnly || ed.quiet:
 		ed.revealAt = -1
 	case !ed.dragging:
 		ed.revealAt = ed.text.byteOf(ed.caret)
@@ -700,10 +704,26 @@ func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
 	}
 	d.unlock()
 	ed.anchor, ed.caret, ed.affinity = anchor, caret, affinity
+	ed.quiet = false
 	ed.slide.typed, ed.typed = false, typed{}
 	ed.reveal, ed.revealSoft, ed.whole = true, true, !ed.dragging && !ed.pointing
 	ed.restartBlink()
 	ed.refresh()
+}
+
+// placeCaret puts the caret, before the user types at it, where it shows: a
+// heading that has just opened has it after its marks, which are hidden.
+func (ed *editor) placeCaret() {
+	if !ed.quiet || ed.anchor != ed.caret {
+		return
+	}
+	p := ed.caretPara()
+	ps := ed.text.paraStart(p)
+	if lv := ed.view(p, ed.layWidth()); !lv.key.folds {
+		if i := ps + lv.undisplay(lv.display(ed.caret-ps)); i != ed.caret {
+			ed.setSel(i, i, ed.affinity)
+		}
+	}
 }
 
 // moveTo puts the caret at i, extending the selection or not.
