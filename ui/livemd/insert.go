@@ -145,13 +145,15 @@ func isHex(c byte) bool {
 
 // imageFiles returns those of files that are images by their names.
 func imageFiles(files []string) []string {
-	return slices.DeleteFunc(slices.Clone(files), func(f string) bool {
-		switch strings.ToLower(filepath.Ext(f)) {
-		case ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".bmp", ".svg", ".ico", ".jxl":
-			return false
-		}
+	return slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !isImageFile(f) })
+}
+
+func isImageFile(file string) bool {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".bmp", ".svg", ".ico", ".jxl":
 		return true
-	})
+	}
+	return false
 }
 
 // pasteImages gives the app the images on the clipboard, and reports
@@ -183,8 +185,9 @@ func (ed *editor) pasteImages() bool {
 
 // takeImages has the editor take images dragged from other apps, a line
 // showing between which lines they would go, but for plain text and where
-// nothing may change.
+// nothing may change. Other files go to the elements around the editor.
 func (ed *editor) takeImages(el ui.Element) {
+	el.TakesFiles(isImageFile)
 	el.OnFileDragMove(func(at ui.Point) { ed.setGap(ed.gapAt(at)) })
 	el.OnFileDragOver(func(over bool) {
 		if !over {
@@ -193,8 +196,7 @@ func (ed *editor) takeImages(el ui.Element) {
 		}
 	})
 	drop := func(files []string) {
-		files = imageFiles(files)
-		if len(files) == 0 || ed.dropped < 0 {
+		if ed.dropped < 0 {
 			return
 		}
 		ed.commitCompose()

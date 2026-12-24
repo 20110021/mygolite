@@ -130,7 +130,18 @@ func TestDropImages(t *testing.T) {
 		t.Error("the line stays after the drop")
 	}
 	tt.DropFiles(ui.Point{X: 100, Y: 390}, "/a.png", "/c.jpg")
-	tt.DropFiles(ui.Point{X: 100, Y: 390}, "/b.txt")
+	// Only images show where they go, and are taken.
+	at := ui.Point{X: 100, Y: b.Y + 2}
+	if tt.DragFiles(at, "/b.txt", "/c.md") || ed.gap != -1 {
+		t.Errorf("text files are taken, before line %d", ed.gap)
+	}
+	if !tt.DragFiles(at, "/b.txt", "/c.webp") || ed.gap != 1 {
+		t.Errorf("an image with a text file goes before line %d", ed.gap)
+	}
+	tt.DragFilesOut()
+	if tt.DropFiles(at, "/b.txt") || ed.gap != -1 {
+		t.Error("a text file dropped is taken")
+	}
 	if len(*got) != 2 || len((*got)[0].Files) != 1 {
 		t.Fatalf("dropped %+v", *got)
 	}
