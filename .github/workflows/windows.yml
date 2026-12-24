@@ -1,0 +1,60 @@
+# Tests the kernel on Windows and times the editor there.
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: editor
+            packages: ./ui/livemd/... ./ui/markdown/... ./internal/rope
+          - name: ui
+            packages: ./ui
+          - name: windows
+            packages: ./internal/windows ./internal/platform ./internal/accelerator ./internal/menuicon
+          - name: text
+            packages: ./internal/text ./internal/raster ./internal/gpu/... ./internal/pacing
+          - name: app
+            packages: .
+    name: test (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -timeout 20m ${{ matrix.packages }}
+
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -c -o livemd.test.exe ./ui/livemd
+      - run: cd ui/livemd && ../../livemd.test.exe -test.run XXX -test.bench '^Benchmark(Type|Arrow|TypeInLines|FlowFrame|LineBreak|TurnFrame|Open)$' -test.benchtime 10x -test.cpuprofile ../../bench.prof
+      - if: always()
+        run: go tool pprof -top -cum livemd.test.exe bench.prof | head -60
+      - if: always()
+        run: cd ui/livemd && ../../livemd.test.exe -test.run TestTypingLeavesTheRest -test.cpuprofile ../../long.prof || true
+      - if: always()
+        run: go tool pprof -top -cum livemd.test.exe long.prof | head -60
