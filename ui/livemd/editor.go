@@ -560,7 +560,7 @@ func (ed *editor) sync() {
 	if d.selVersion != ed.selVersion {
 		// The app set the selection, or, with the text, opened another.
 		ed.selVersion = d.selVersion
-		ed.quiet = ed.quiet && edited && len(d.undo) == 0
+		ed.quiet = ed.quiet && edited && len(d.undo)+len(d.redo) == 0
 		ed.affinity = text.Downstream
 		ed.hasDesired = false
 		ed.dropCompose()
