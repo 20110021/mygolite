@@ -100,6 +100,11 @@ func (ed *editor) showFrom(top int, above float32) {
 	if !lv.key.folds || lv.key.source {
 		_, _, ly, lh := lv.t.line(text.CaretPosition{Index: lv.display(at - ed.text.paraStart(p))})
 		y = lv.above + ly + above*lh
+		if ct := chunksOf(lv.t); ct != nil && ct.rest != nil {
+			// More than a view's worth below, whose height is a guess
+			// until then: the list goes no further than its end.
+			ct.layPast(ct.rest.at)
+		}
 	}
 	ed.list.ShowFrom(p, max(y, 0))
 }
