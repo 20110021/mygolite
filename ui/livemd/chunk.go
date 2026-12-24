@@ -15,8 +15,9 @@ import (
 // in view and just below at once: a long paragraph edits as a short one.
 
 // chunkRunes is the most runes a chunk lays out before it ends at the
-// start of its last line; a variable for tests.
-var chunkRunes = 2048
+// start of its last line, unless that is its first: few, as DirectWrite
+// takes time by the square of them; a variable for tests.
+var chunkRunes = 512
 
 // chunkAhead is how many runes after a chunk must be the same for its
 // layout to be kept: what follows decides whether its last line ends
@@ -157,8 +158,12 @@ func (t *chunkText) next(force bool) bool {
 		if !force {
 			return false
 		}
-		b = min(n, a+chunkRunes)
-		l = t.ed.ts.Layout(r.slice(a, b))
+		for most := chunkRunes; ; most *= 2 {
+			b = min(n, a+most)
+			if l = t.ed.ts.Layout(r.slice(a, b)); b == n || len(l.Lines) > 1 || r.params.Width <= 0 {
+				break
+			}
+		}
 		if b < n && len(l.Lines) > 1 {
 			// The chunk ends at the start of its last line, which the
 			// next one lays out with what follows it, or, as an edit's
