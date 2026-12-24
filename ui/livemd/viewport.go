@@ -101,9 +101,9 @@ func (ed *editor) showFrom(top int, above float32) {
 		_, _, ly, lh := lv.t.line(text.CaretPosition{Index: lv.display(at - ed.text.paraStart(p))})
 		y = lv.above + ly + above*lh
 		if ct := chunksOf(lv.t); ct != nil && ct.rest != nil {
-			// More than a view's worth below, whose height is a guess
-			// until then: the list goes no further than its end.
-			ct.layPast(ct.rest.at)
+			// A view and more below, whose height is a guess until
+			// then: the list goes no further than its end.
+			ct.layDown(ly + max(ed.el.LayoutBounds().H*1.5, 2000))
 		}
 	}
 	ed.list.ShowFrom(p, max(y, 0))

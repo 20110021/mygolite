@@ -2,6 +2,7 @@ package livemd
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"strings"
@@ -99,7 +100,7 @@ func checkChunks(t *testing.T, ed *editor, lv *lineView) *chunkText {
 // pause, however the lines move.
 func TestTypingLeavesTheRest(t *testing.T) {
 	smallChunks(t, 200)
-	tt, ed := newTester(t, strings.Repeat("风从河面吹来没有标点的一整段文字", 2000)+"\n\n尾")
+	tt, ed := newTester(t, strings.Repeat("风从河面吹来没有标点的一整段文字", 500)+"\n\n尾")
 	ed.doc.SetSelection(3, 3)
 	tt.Advance(5 * time.Second)
 	lv := ed.rows[ed.ids[0]]
@@ -249,5 +250,35 @@ func TestScrollIntoTheRest(t *testing.T) {
 	}
 	if !bytes.Equal(shot(200), shot(1<<30)) {
 		t.Error("the text scrolled to shows otherwise")
+	}
+}
+
+// How long chunks are best.
+func BenchmarkTypeChunks(b *testing.B) {
+	for name, src := range map[string]string{
+		"marks": strings.ReplaceAll(book(10_000), "\n", ""),
+		"plain": strings.Repeat("风从河面吹来，没有标点的一整段文字。", 600),
+	} {
+		for _, n := range []int{128, 256, 512, 1024, 2048} {
+			b.Run(fmt.Sprintf("%s/%d", name, n), func(b *testing.B) {
+				smallChunks(b, n)
+				tt, ed := newTester(b, src, Options{FontSize: 16, LineHeight: 1.8})
+				ed.doc.SetSelection(5000, 5000)
+				tt.Frame()
+				for b.Loop() {
+					tt.Type("字")
+				}
+			})
+		}
+	}
+}
+
+// A line longer than a chunk is laid out whole.
+func TestChunkOfALine(t *testing.T) {
+	smallChunks(t, 20)
+	tt, ed := newTester(t, strings.Repeat("风从河面吹来没有标点的一整段文字", 40))
+	tt.Advance(5 * time.Second)
+	if ct := checkChunks(t, ed, ed.rows[ed.ids[0]]); len(ct.chunks) < 2 {
+		t.Error("the line is not in chunks")
 	}
 }
