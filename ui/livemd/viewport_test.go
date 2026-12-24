@@ -94,6 +94,27 @@ func TestViewport(t *testing.T) {
 	}
 }
 
+// The end of a very long line is opened where it was left, however much of it
+// is laid out by then.
+func TestViewportEndOfLine(t *testing.T) {
+	src := strings.ReplaceAll(book(60_000), "\n", "")
+	for _, size := range []float32{12.3, 14.1, 16, 17.7, 21.3} {
+		a, was := newTester(t, src, viewed(size, 33, NewViewport(0, 0)))
+		for range 3 {
+			was.list.ScrollBy(1e6)
+			a.Frame()
+		}
+		settle(a)
+		from, _, y := topLine(was)
+		top, above := was.opts.Viewport.Top()
+		b, ed := newTester(t, src, viewed(size, 33, NewViewport(top, above)))
+		settle(b)
+		if f, _, y2 := topLine(ed); f != from || math.Abs(float64(y2-y)) > 1 {
+			t.Errorf("at %v left at %d, %v; opens at %d, %v", size, from, y, f, y2)
+		}
+	}
+}
+
 // A text that is shorter now opens at its end.
 func TestViewportPastTheEnd(t *testing.T) {
 	tt, ed := newTester(t, book(3000), viewed(16, 30, NewViewport(1_000_000, 0.5)))
