@@ -3,6 +3,7 @@
 package text
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"strconv"
@@ -414,4 +415,70 @@ func TestDWriteMeasureHeightMultilingual(t *testing.T) {
 		t.Error("no multilingual heights were measured from one line")
 	}
 	t.Logf("%d multilingual heights measured", measured)
+}
+
+// Chinese wraps from one line too, as DirectWrite wraps it: laying it out
+// wrapped takes DirectWrite time by the square of its length.
+func TestDWriteWrapChinese(t *testing.T) {
+	words := []string{"他抬起头", "看见远处的灯火", "一点点亮起来", "风从河面上吹过来", "谁也没有再开口", "夜", "的", "是", "钟声", "a quiet town", "1984", "9:40"}
+	marks := []string{"，", "，", "。", "", "", "、", "：“", "”", "「", "」", "？", "！", "——", "……", "《", "》", "（", "）", " "}
+	styles := []Style{{Size: 16}, {Size: 16, Lang: "zh-Hans"}, {Size: 14, Weight: 700, Lang: "zh-Hans"}, {Size: 17, Italic: true}, {Size: 13, Family: "Microsoft YaHei"}, {Size: 16, Lang: "zh-Hant"}}
+	rng := rand.New(rand.NewPCG(7, 8))
+	s := newSystem()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.engine().(*dwrite)
+	for _, style := range styles {
+		t.Run(fmt.Sprintf("%+v", style), func(t *testing.T) {
+			family, custom := e.family(style.Family)
+			format := formatKey{style.Family, family, custom, style.weight(), style.Italic, style.FontSize(), style.Lang}
+			wrapped, leftOut := 0, 0
+			for range 60 {
+				var b strings.Builder
+				for range 1 + rng.IntN(60) {
+					b.WriteString(words[rng.IntN(len(words))])
+					b.WriteString(marks[rng.IntN(len(marks))])
+				}
+				text := []rune(b.String())
+				for _, width := range []float32{float32(60 + rng.IntN(100)), float32(300+rng.IntN(400)) + rng.Float32()} {
+					e.resetScratch()
+					if f := e.wrapFonts[format]; f != nil {
+						f.checked, f.lines, f.disagreed = wrapCheckedFirst, 1, false
+					}
+					got := e.wrapWhole(text, style, width)
+					if got == nil {
+						leftOut++
+						continue
+					}
+					wrapped++
+					if want := e.shapeText(text, style, nil, width, false, false); !sameLines(got, want) {
+						report(t, text, style, width, got, want)
+					}
+				}
+			}
+			t.Logf("%d wrappings compared, %d left to DirectWrite", wrapped, leftOut)
+			if leftOut > wrapped/10 {
+				t.Errorf("%d of %d wrappings left to DirectWrite", leftOut, wrapped+leftOut)
+			}
+		})
+	}
+}
+
+// What DirectWrite takes for a paragraph of Chinese, wrapped and in one line.
+func BenchmarkDWriteChinese(b *testing.B) {
+	for _, n := range []int{100, 300, 500, 1000, 2000} {
+		text := []rune(strings.Repeat("风从河面吹来，没有标点的一整段文字。", n/18+1))[:n]
+		for _, width := range []float32{0, 640} {
+			b.Run(fmt.Sprintf("%d/%v", n, width), func(b *testing.B) {
+				s := newSystem()
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				e := s.engine().(*dwrite)
+				for b.Loop() {
+					e.resetScratch()
+					e.shapeText(text, Style{Size: 16, Lang: "zh-Hans"}, nil, width, false, false)
+				}
+			})
+		}
+	}
 }
