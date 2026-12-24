@@ -38,6 +38,9 @@ func (ed *editor) press(ev ui.PointerEvent) {
 	ed.sync()
 	ed.commitCompose()
 	p := ed.at(ev)
+	if ev.Mods == 0 && ed.pressBox(p) {
+		return
+	}
 	i, aff := ed.hit(p)
 	ed.dragging = true
 	ed.dragAt = p
@@ -214,6 +217,9 @@ func (ed *editor) visual(dir int) (int, text.Affinity) {
 			return max(ps-1, 0), text.Downstream
 		}
 		return min(ps+ed.text.paraLen(i)+1, ed.text.Len()), text.Downstream
+	}
+	if dir < 0 && lv.info.box > 0 && ed.caret == ps+lv.info.box {
+		return ed.caret - 1, text.Downstream // into the box, whose marks then show
 	}
 	if dir < 0 {
 		// Past the marks at the place it comes to, which then show, for
@@ -560,7 +566,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			ed.deleteRange(ed.prevWord(ed.caret), ed.caret, false)
 		case m != 0:
 			return false
-		case ed.unmark() || ed.unindent():
+		case ed.unbox() || ed.unmark() || ed.unindent():
 		case ed.caret > ps && text.IsCombiningMark(ed.runeAt(ed.caret-1)):
 			ed.deleteRange(ed.caret-1, ed.caret, true)
 		case ed.caret > 0:

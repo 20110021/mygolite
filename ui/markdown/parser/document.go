@@ -60,7 +60,8 @@ const (
 	// ExtOpenItems takes a list's marker followed by a space, and nothing
 	// more, for an item under a paragraph too, where CommonMark reads it as
 	// the paragraph's text, or a heading's underline: for an editor, in
-	// which the item's text is yet to come. It is not in Default.
+	// which the item's text is yet to come, and so for the check box of a
+	// task. It is not in Default.
 	ExtOpenItems
 	// ExtNoIndentedCode takes lines that a tab or four spaces indent for
 	// paragraphs, where CommonMark has code: only a fence makes that. It

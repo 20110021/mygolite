@@ -134,7 +134,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		}
 	}
 	if hung != nil {
-		marks, in := float32(0), float32(0)
+		marks, in, box, tick := float32(0), float32(0), lv.boxed(), lv.ticked()
 		if lv.key.lead {
 			marks = 1
 		}
@@ -142,9 +142,12 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			marks = abs32(marks - max(0, min(togo, 1)))
 		}
 		if tr != nil {
-			in = tr.in.after(p.Now().Sub(tr.since), ed.motion().Settle).x
+			since, settle := p.Now().Sub(tr.since), ed.motion().Settle
+			in = tr.in.after(since, settle).x
+			box = clamp01(box + tr.box.after(since, settle).x)
+			tick = clamp01(tick + tr.tick.after(since, settle).x)
 		}
-		ed.drawLead(p, hung, marks, in, x, y)
+		ed.drawLead(p, hung, marks, in, box, tick, x, y)
 	}
 	if tr != nil && tr.was == 0 {
 		ed.drawGhosts(p, tr, x, y)

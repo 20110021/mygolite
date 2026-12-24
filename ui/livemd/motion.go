@@ -262,6 +262,9 @@ type turn struct {
 	// rule is how far from there the line is on its way to be a rule, or to
 	// be its source.
 	rule spring
+	// box and tick are how far the last marker of its lead is from being a
+	// check box, or none, and that from being ticked, or not.
+	box, tick spring
 	// ghosts are the runes deleted that still show, the last deleted last.
 	ghosts []ghost
 	// in is how far from its place the last marker of its lead was, as
@@ -301,11 +304,14 @@ func (ed *editor) newTurn(old, lv *lineView) *turn {
 		tr.lead = true
 	}
 	if old.t != nil && old.key.gen == lv.key.gen && !ed.still {
-		if s := ed.goesOn(old, func(t *turn) spring { return t.rule }, old.ruled(), lv.ruled()); s != (spring{}) {
+		rule := ed.goesOn(old, func(t *turn) spring { return t.rule }, old.ruled(), lv.ruled())
+		box := ed.goesOn(old, func(t *turn) spring { return t.box }, old.boxed(), lv.boxed())
+		tick := ed.goesOn(old, func(t *turn) spring { return t.tick }, old.ticked(), lv.ticked())
+		if rule != (spring{}) || box != (spring{}) || tick != (spring{}) {
 			if tr == nil {
 				tr = &turn{from: old}
 			}
-			tr.rule = s
+			tr.rule, tr.box, tr.tick = rule, box, tick
 		}
 	}
 	a, ok1 := old.t.(*hungText)

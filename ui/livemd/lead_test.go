@@ -117,6 +117,11 @@ func TestEnterAndBackspaceInLists(t *testing.T) {
 		{"> a\n> |b", back, "> a|b"},
 		{"- a\n  |b", back, "- a|b"},
 		{"- a|", back, "- |"},
+		{"- [x] |a", back, "- |a"},
+		{"- [ ] |", back, "- |"},
+		{"- a\n  - [ ] |b", back, "- a\n  - |b"},
+		{"- [ ]| a", back, "- [ | a"},
+		{"- [ ] |a", enter, "- [ ] \n- [ ] |a"},
 		{"-| a", back, "| a"},
 	} {
 		src, at := caretOf(c.src)

@@ -1716,7 +1716,7 @@ func (p *blockParser) taskMarker(item int) {
 	for isSpaceOrTab(p.peek(j)) {
 		j++
 	}
-	if isLineEnd(p.peek(j)) {
+	if isLineEnd(p.peek(j)) && p.ext&ExtOpenItems == 0 {
 		return
 	}
 	b := &p.d.blocks[item]

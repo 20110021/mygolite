@@ -39,6 +39,23 @@ func TestOpenItems(t *testing.T) {
 	}
 }
 
+func TestOpenTask(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		ext  Extensions
+		want Task
+	}{
+		{"- [ ] ", Default, NoTask}, {"- [ ] ", Default | ExtOpenItems, Unchecked}, {"- [x] \n- a", Default | ExtOpenItems, Checked},
+		{"- [ ]", Default | ExtOpenItems, NoTask}, {"- [ ] a", Default, Unchecked},
+	} {
+		d := New(c.ext)
+		d.Set(c.src)
+		if got := d.Block(2).Task; got != c.want {
+			t.Errorf("%q is task %v, want %v", c.src, got, c.want)
+		}
+	}
+}
+
 func TestNoIndentedCode(t *testing.T) {
 	for _, c := range []struct {
 		src  string

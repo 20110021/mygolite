@@ -75,6 +75,10 @@ type lineInfo struct {
 	indent int
 	// raw says it is the source that shows (sourceview.go).
 	raw bool
+	// task is the check box of the item whose marker the line starts with,
+	// and box where its runes end, after the lead's (task.go).
+	task parser.Task
+	box  int
 	// rule says it is a line across the text: a thematic break (rule.go).
 	rule bool
 	// image says an image is all there is on the line, and dest is its
@@ -92,7 +96,7 @@ type lineInfo struct {
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.rule == o.rule && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.rule == o.rule && l.task == o.task && l.box == o.box && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -104,6 +108,7 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 		r.runes = r.lastEnd()
 		return r.lineInfo
 	}
+	r.readTask()
 	// The last block that starts at or before the line is the deepest one
 	// that may hold its start; those after it start within the line.
 	i := sort.Search(md.Len(), func(i int) bool { return md.Block(i).Start > start }) - 1

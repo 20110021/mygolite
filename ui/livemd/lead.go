@@ -30,6 +30,7 @@ type level struct {
 	// which is at byte mark of the line.
 	starts    bool
 	mark, end int
+	task      parser.Task
 	// at is where the item or the quote starts in the source, and whole
 	// where the item's list does, or the quote.
 	at, whole int
@@ -52,9 +53,9 @@ func (l *lineInfo) lead() int {
 	return 0
 }
 
-// inLead reports whether byte at of the source is in the lead, before the
-// body's start.
-func (l *lineInfo) inLead(at int) bool { return at >= l.start && at < l.start+l.lead() }
+// inLead reports whether byte at of the source is in the lead, or the check
+// box after it, before the start of the text.
+func (l *lineInfo) inLead(at int) bool { return at >= l.start && at < l.start+max(l.lead(), l.box) }
 
 func isBlank(s string) bool { return strings.Trim(s, " \t\r") == "" }
 
@@ -149,7 +150,7 @@ levels:
 				// All of the indentation is the item's around it.
 				r.levels[j].end, at = m, m
 			}
-			l.starts, l.mark = true, m
+			l.starts, l.mark, l.task = true, m, b.Task
 			at = m + n
 			if e := spaces(r.text, at, 5); isBlank(r.text[at:]) || columnOf(r.text, e)-columnOf(r.text, at) >= 5 {
 				at = spaces(r.text, at, 1)
@@ -426,8 +427,9 @@ func (ed *editor) drawBars(p *ui.Painter, t *hungText, r ui.Rect, x float32) {
 const quoteBar = 2
 
 // drawLead paints the marks of a lead at (x, y), shown of them, from 0 to
-// 1, as the source has them, and the last of them in from its place.
-func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, in, x, y float32) {
+// 1, as the source has them, and the last of them in from its place. The
+// last is a check box as far as box says, ticked as far as tick does.
+func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, in, box, tick, x, y float32) {
 	lk := &ed.look
 	for i, c := range t.cols {
 		if i == len(t.cols)-1 && !c.quote {
@@ -441,11 +443,18 @@ func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, in, x, y float32) 
 			if c.ordered {
 				mark = lk.Muted
 			} else if shown < 1 && len(c.l.Lines) > 0 {
+				dot := 1 - shown
+				if i == len(t.cols)-1 && box > 0 {
+					dot *= 1 - box
+					r, _ := ed.boxRect(t)
+					r.X, r.Y = r.X+x, r.Y+y
+					ed.drawBox(p, r, box*(1-shown), tick)
+				}
 				a, _, _ := c.l.CaretAt(caretBefore(c.markAt))
 				b, _, _ := c.l.CaretAt(caretBefore(c.markAt + c.markLen))
 				d := lk.size * 0.3
 				mid := y + c.ty + c.l.Lines[0].Baseline - lk.size*0.33
-				p.Fill(ui.Rect{X: x + c.tx + (a+b-d)/2, Y: mid - d/2, W: d, H: d}, lk.Muted.Alpha(1-shown), d/2)
+				p.Fill(ui.Rect{X: x + c.tx + (a+b-d)/2, Y: mid - d/2, W: d, H: d}, lk.Muted.Alpha(dot), d/2)
 			}
 		}
 		i, z := c.markAt, c.markAt+c.markLen

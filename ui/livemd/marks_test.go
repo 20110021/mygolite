@@ -78,6 +78,7 @@ func TestReadLine(t *testing.T) {
 		{"---\ntitle: **x**\n---\n\n*a*", "---\ntitle: **x**\n---\n\n<e>a</e>"},
 		{"一\n\n---\n二\n\n* * *\n***", "一\n\n\n二\n\n\n"},
 		{"> ___\n- ***\n一\n---", "> \n- \nhh:一\n---"},
+		{"- [ ] 一\n- [x]  **二**\n- [ ] \n- [ ]\n1. [x] 三\n[ ] 四", "- 一\n- <s>二</s>\n- \n- [ ]\n1. [x] 三\n[ ] 四"},
 		{"a\rb\n**c**\r\nd", "ab\n<s>c</s>\nd"},
 	} {
 		if got := render(c.src); got != c.want {
@@ -90,7 +91,7 @@ func TestReadLine(t *testing.T) {
 // but marks, and an edited document reads as one parsed whole.
 func TestReadLineRandom(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	parts := []string{"*", "**", "***", "_", "__", "`", "``", "#", "# ", "## ", " ", "  ", "\n", "\n\n", "字", "文字", "a", "b c", "> ", "- ", "1. ", "```\n", "===\n", "---\n", "|", "[", "](x)", "~~", "\\", "\r", "\t", "<b>", "&amp;", "$", "😀"}
+	parts := []string{"*", "**", "***", "_", "__", "`", "``", "#", "# ", "## ", " ", "  ", "\n", "\n\n", "字", "文字", "a", "b c", "> ", "- ", "- [ ] ", "[x] ", "1. ", "```\n", "===\n", "---\n", "|", "[", "](x)", "~~", "\\", "\r", "\t", "<b>", "&amp;", "$", "😀"}
 	gen := func(n int) string {
 		var b strings.Builder
 		for range n {
@@ -121,7 +122,7 @@ func TestReadLineRandom(t *testing.T) {
 					if seg.end <= from {
 						t.Fatalf("%q line %d: %+v", src, p, info.segments)
 					}
-					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && strings.Trim(cut, "*_`#~- \t\r") != "" {
+					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && taskBox(strings.TrimSpace(cut)+" ") == 0 && strings.Trim(cut, "*_`#~- \t\r") != "" {
 						t.Fatalf("%q line %d hides %q", src, p, cut)
 					}
 					from = seg.end
