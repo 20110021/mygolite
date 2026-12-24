@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -12,7 +13,7 @@ func TestView(t *testing.T) {
 	tt := ui.NewTester(func() { view(doc) }, 860, 680)
 	tt.Frame()
 	tt.Type("x")
-	if doc.Text() != "x"+sample {
+	if want := strings.Replace(sample, "# ", "# x", 1); doc.Text() != want { // in the title
 		t.Fatal("the editor does not have the focus")
 	}
 }
