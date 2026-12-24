@@ -247,6 +247,8 @@ type Block struct {
 	info string
 	text string
 	inl  []Inline
+	// lines are the pieces InlinesIn parsed a paragraph in.
+	lines *lineInlines
 	// labels are those its inlines looked up as references, to parse
 	// them anew when a definition of one comes or goes.
 	labels []string
@@ -343,6 +345,10 @@ type Document struct {
 	// appended, to reuse; oldInlSegs holds their segs in one flat slice.
 	oldInl     []oldInline
 	oldInlSegs []seg
+	// oldLines are the pieces of the paragraphs parsed again, to reuse, and
+	// pieces is the buffer for the next.
+	oldLines []*lineInlines
+	pieces   []piece
 	// rowCells is a scratch buffer reused by splitRowAppend.
 	rowCells [][2]int
 	// lastAlign caches the Align slice of a truncated Table so repeated

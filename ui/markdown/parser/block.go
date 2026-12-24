@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -117,6 +118,7 @@ func (d *Document) parseTail() {
 	}
 	removed := d.truncate(at, off, true)
 	d.parseShown(nil)
+	d.keepPieces(math.MaxInt, math.MaxInt, 0, at, len(d.blocks))
 	d.refsChanged(removed, at, off)
 	d.unheal()
 }
@@ -370,7 +372,9 @@ func (d *Document) edit(from, to int, text string) {
 		return false
 	}
 	inlLimit := len(tail)
-	if d.parseShown(resync) {
+	resynced := d.parseShown(resync)
+	parsed := len(d.blocks)
+	if resynced {
 		inlLimit = met
 		splitAt := int(tail[met].parse.firstLine)
 		shift := len(d.blocks) - (at + met)
@@ -397,6 +401,9 @@ func (d *Document) edit(from, to int, text string) {
 			b.segB = int32(len(d.segs))
 			if b.textS >= 0 {
 				b.textS += int32(delta)
+			}
+			if b.lines != nil {
+				b.lines.base += delta
 			}
 			if delta != 0 && b.inlOK && len(b.inl) > 0 {
 				for x := range b.inl {
@@ -443,6 +450,9 @@ func (d *Document) edit(from, to int, text string) {
 	}
 	for m := 0; m < inlLimit; m++ {
 		b := &tail[m]
+		if b.lines != nil {
+			d.oldLines = append(d.oldLines, b.lines)
+		}
 		if b.inlOK && !b.healed && b.segB > b.segA && (b.Kind == Paragraph || b.Kind == Heading || b.Kind == TableCell) {
 			segs := oldSegs[int(b.segA)-segBase : int(b.segB)-segBase]
 			sa := int32(len(d.oldInlSegs))
@@ -450,6 +460,7 @@ func (d *Document) edit(from, to int, text string) {
 			d.oldInl = append(d.oldInl, oldInline{int(segs[0].start), b.rev, b.text, sa, int32(len(d.oldInlSegs)), b.inl, b.labels, b.healed})
 		}
 	}
+	d.keepPieces(from, to, delta, at, parsed)
 	d.refsChanged(removed, at, off)
 	d.unheal()
 }
@@ -610,6 +621,9 @@ func (d *Document) editTableRow(from, to int, text string) bool {
 			if b.textS >= 0 {
 				b.textS += int32(delta)
 			}
+			if b.lines != nil {
+				b.lines.base += delta
+			}
 			if b.inlOK && len(b.inl) > 0 {
 				for x := range b.inl {
 					b.inl[x].Start += delta
@@ -655,12 +669,17 @@ func (d *Document) truncate(at, off int, saveOldInl bool) map[string]linkRef {
 	clear(d.oldInl)
 	d.oldInl = d.oldInl[:0]
 	d.oldInlSegs = d.oldInlSegs[:0]
+	clear(d.oldLines)
+	d.oldLines = d.oldLines[:0]
 	d.lastAlign = nil
 	if saveOldInl {
 		for i := at; i < len(d.blocks); i++ {
 			b := &d.blocks[i]
 			if b.Kind == Table && len(b.Align) > 0 {
 				d.lastAlign = b.Align
+			}
+			if b.lines != nil {
+				d.oldLines = append(d.oldLines, b.lines)
 			}
 			if b.inlOK && !b.healed && b.segB > b.segA && (b.Kind == Paragraph || b.Kind == Heading || b.Kind == TableCell) {
 				sa := int32(len(d.oldInlSegs))
@@ -748,6 +767,9 @@ func (d *Document) refsChanged(removed map[string]linkRef, at, off int) {
 	}
 	for i := range d.blocks {
 		b := &d.blocks[i]
+		if b.lines != nil {
+			b.lines.dropPieces(changed)
+		}
 		if !b.inlOK || len(b.labels) == 0 {
 			continue
 		}
@@ -2050,6 +2072,8 @@ type sourceMap struct {
 	// offset in it where each line starts, or in a table cell the offsets
 	// of the | written \|.
 	marks []int
+	// segs are the lines, when they are not all of the block's.
+	segs []seg
 }
 
 // sourceMap returns the map of block i's content, valid until the
@@ -2091,6 +2115,10 @@ func (d *Document) sourceMap(i int) sourceMap {
 func (m sourceMap) source(off int) int {
 	b := &m.d.blocks[m.i]
 	m.d.steps++
+	if len(m.segs) > 0 {
+		k, _ := slices.BinarySearch(m.marks, off+1)
+		return int(m.segs[k-1].start) + off - m.marks[k-1]
+	}
 	if b.textS >= 0 {
 		return int(b.textS) + off
 	}

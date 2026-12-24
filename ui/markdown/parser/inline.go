@@ -197,7 +197,11 @@ type inlineParser struct {
 	// leftover are the openers no closer matched, for healing.
 	leftover []delim
 	probe    bool
-	out      []Inline
+	// needs is what the text leaves open that more of it may close, but
+	// for emphasis and brackets, and has what it closes that is not open,
+	// of those (see piece).
+	needs, has syntax
+	out        []Inline
 }
 
 func (ip *inlineParser) reset() {}
@@ -244,6 +248,7 @@ func (ip *inlineParser) run(s string) {
 	ip.noMath = -1
 	ip.noDollar, ip.noParen, ip.noBracket, ip.openMath, ip.openDollar = -1, -1, -1, -1, -1
 	ip.leftover = ip.leftover[:0]
+	ip.needs, ip.has = 0, 0
 	for ip.pos < len(s) {
 		ip.parseInline()
 	}
@@ -493,14 +498,15 @@ func (ip *inlineParser) parseBackslash() {
 			}
 			return
 		case (c == '(' || c == '[') && ip.ext&ExtMath != 0:
-			end, none := `\)`, &ip.noParen
+			end, none, math := `\)`, &ip.noParen, parenMath
 			if c == '[' {
-				end, none = `\]`, &ip.noBracket
+				end, none, math = `\]`, &ip.noBracket, bracketMath
 			}
 			k := -1
 			if *none < 0 || ip.pos < *none {
 				if k = strings.Index(s[ip.pos+1:], end); k < 0 {
 					*none = ip.pos
+					ip.needs |= math
 					ip.d.steps += len(s) - ip.pos - 1
 				} else {
 					ip.d.steps += k
@@ -547,6 +553,7 @@ func (ip *inlineParser) parseBackticks() {
 		ip.pos = end
 		return
 	}
+	ip.needs |= ticks(n)
 	ip.pos = after
 	ip.addText(start, after)
 }
@@ -602,6 +609,7 @@ func (ip *inlineParser) parseDollar() bool {
 		if k < 0 {
 			ip.d.steps += len(s) - start - 2
 			ip.noMath = start
+			ip.needs |= dollars
 			if ip.openMath < 0 {
 				ip.openMath = start
 			}
@@ -688,6 +696,9 @@ func (ip *inlineParser) parseAngle() {
 		ip.appendChild(0, h)
 		ip.pos += n
 		return
+	}
+	if ip.pos+1 < len(s) && (isASCIILetter(s[ip.pos+1]) || strings.IndexByte("/!?", s[ip.pos+1]) >= 0) {
+		ip.needs |= angle
 	}
 	ip.addText(ip.pos, ip.pos+1)
 	ip.pos++
@@ -880,6 +891,9 @@ func (ip *inlineParser) processEmphasis(bottom int, final bool) {
 			opener = od.prev
 		}
 		if !found {
+			if final {
+				ip.has |= syntaxOf(cd.c)
+			}
 			old := closer
 			closer = cd.next
 			openersBottom[ip.dl[old].orig%3][ci] = ip.dl[old].at
@@ -1013,6 +1027,7 @@ func (ip *inlineParser) parseCloseBracket() {
 	ip.pos++
 	start := ip.pos // after ]
 	if ip.lastB < 0 {
+		ip.has |= bracketed
 		ip.addText(start-1, start)
 		return
 	}
@@ -1049,6 +1064,7 @@ func (ip *inlineParser) parseCloseBracket() {
 			}
 		}
 		if !matched {
+			ip.needs |= paren
 			ip.pos = save
 		}
 	}
@@ -1064,6 +1080,9 @@ func (ip *inlineParser) parseCloseBracket() {
 			label, has = s[op.index-1:start], true
 		}
 		if n == 0 {
+			if start < len(s) && s[start] == '[' {
+				ip.needs |= linkLabel
+			}
 			ip.pos = start
 		}
 		if has {
@@ -1372,7 +1391,6 @@ func (ip *inlineParser) flatten(d *Document, block, base, healFrom int, heal boo
 		return nil
 	}
 	m := d.sourceMap(block)
-	maxNodes := len(ip.nodes) - 1
 	if heal {
 		clear(d.healedInl)
 		d.healedInl = ip.flattenInto(d, &m, base, healFrom, 0, d.healedInl[:0])
@@ -1381,11 +1399,15 @@ func (ip *inlineParser) flatten(d *Document, block, base, healFrom int, heal boo
 		}
 		return d.healedInl[:len(d.healedInl):len(d.healedInl)]
 	}
-	if maxNodes > inlSlabMax {
-		out := make([]Inline, 0, maxNodes)
-		return ip.flattenInto(d, &m, base, healFrom, 0, out)
+	return ip.flattenOwn(d, &m, base, healFrom)
+}
+
+// flattenOwn returns the inlines of the tree in a slice of their own.
+func (ip *inlineParser) flattenOwn(d *Document, m *sourceMap, base, healFrom int) []Inline {
+	if maxNodes := len(ip.nodes) - 1; maxNodes > inlSlabMax {
+		return ip.flattenInto(d, m, base, healFrom, 0, make([]Inline, 0, maxNodes))
 	}
-	ip.out = ip.flattenInto(d, &m, base, healFrom, 0, ip.out[:0])
+	ip.out = ip.flattenInto(d, m, base, healFrom, 0, ip.out[:0])
 	n := len(ip.out)
 	if n == 0 {
 		return nil
