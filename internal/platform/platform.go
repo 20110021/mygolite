@@ -547,6 +547,9 @@ type Window interface {
 	// "light" or "dark" background whatever the app's appearance, or
 	// follows it again with "system" (Windows).
 	SetWindowButtonsTheme(source string)
+	// SetWindowButtonsOpacity sets how much of the controls of a hidden
+	// title bar shows, from 0 to 1 (macOS).
+	SetWindowButtonsOpacity(v float64)
 	// SetProgressBar shows progress on the taskbar button, Dock icon or
 	// launcher entry: state is "" (none), "normal", "indeterminate",
 	// "paused" or "error", value between 0 and 1.

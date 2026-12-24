@@ -851,6 +851,8 @@ func (w *Window) SetActiveAppearance(v bool)      { w.mu.Lock(); w.active = v; w
 
 func (w *Window) SetWindowButtonsTheme(string) {}
 
+func (w *Window) SetWindowButtonsOpacity(float64) {}
+
 func (w *Window) SetInputRegion(r []platform.Rect) { w.mu.Lock(); w.InputRegion = r; w.mu.Unlock() }
 
 func (w *Window) SetThumbBar(buttons []platform.ThumbButton) error {

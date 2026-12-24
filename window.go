@@ -1295,6 +1295,15 @@ func (w *Window) SetWindowButtonsTheme(s ThemeSource) {
 	w.do(func(n platform.Window) { n.SetWindowButtonsTheme(string(s)) })
 }
 
+// SetWindowButtonsOpacity sets how much of the window controls of a window
+// with a hidden title bar (TitleBarStyle) shows, from 0 to 1, as they fade
+// with what a page draws beside them: call it each frame, with the value of a
+// ui.Animated. They take clicks whatever it is. macOS only: elsewhere they
+// always show.
+func (w *Window) SetWindowButtonsOpacity(v float64) {
+	w.do(func(n platform.Window) { n.SetWindowButtonsOpacity(min(max(v, 0), 1)) })
+}
+
 // SetContentProtection keeps the window content out of screenshots and
 // screen recordings.
 func (w *Window) SetContentProtection(v bool) {

@@ -1367,6 +1367,9 @@ func (w *window) applyInputShape() {
 // theme, which is the application's.
 func (w *window) SetWindowButtonsTheme(string) {}
 
+// SetWindowButtonsOpacity does nothing: the title buttons always show.
+func (w *window) SetWindowButtonsOpacity(float64) {}
+
 // StartDrag begins moving the window with the last button press. On an
 // undecorated window the compositor takes the pointer once the move
 // starts, so the move waits until the pointer moves, keeping a second

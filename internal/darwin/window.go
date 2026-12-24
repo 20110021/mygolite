@@ -1512,6 +1512,16 @@ func (w *window) effectState() uintptr {
 // page's too.
 func (w *window) SetWindowButtonsTheme(string) {}
 
+// SetWindowButtonsOpacity sets the traffic lights' alpha: they take clicks
+// whatever it is. AppKit's animator fades them once, and jumps from then on.
+func (w *window) SetWindowButtonsOpacity(v float64) {
+	for i := range uintptr(3) {
+		if b := send(w.win, "standardWindowButton:", i); b != 0 {
+			msgSetFloat(b, sel("setAlphaValue:"), v)
+		}
+	}
+}
+
 // SetVibrancyTint tints the glass, nil to remove the tint. Other
 // materials take none.
 func (w *window) SetVibrancyTint(c *platform.Color) {
