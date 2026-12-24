@@ -149,21 +149,21 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y + s.H - 2, W: s.W, H: 1}, lk.Text, 0)
 		}
 	}
+	ed.drawLeft(id, p, r)
 	if k.caret >= 0 && laid(lv.t, lv.display(k.caret)) {
-		cx, cy, ch := ed.caretIn(i, lv)
-		// As high as the text, not as its line.
-		h := min(ch, lk.styleOf(lv.info).Size*1.3)
-		cy += (ch - h) / 2
-		dx, dy, moving := ed.slideTo(p, id, lv.left+cx, lv.above+cy)
+		cx, cy, h := ed.shownCaret(i, lv)
+		dx, dy, moving := ed.slideTo(p, id, cx, cy)
+		ed.slide.h = h
+		c := lk.Caret
+		if a := ed.arriving(p.Now()); a > 0 && !p.ReduceMotion() {
+			c, moving = c.Alpha(1-a), true
+		}
 		if moving {
 			p.AnimationFrame()
 		}
 		// A wide one is centered on the line between the letters.
-		w, radius := lk.CaretWidth, float32(0)
-		if w > 1 {
-			radius = w / 2
-		}
-		p.Caret(ui.Rect{X: x + cx + dx - (w-1)/2, Y: y + cy + dy, W: w, H: h}, lk.Caret, radius, ed.blinkSince, breath)
+		w, radius := lk.caretShape()
+		p.Caret(ui.Rect{X: r.X + cx + dx - (w-1)/2, Y: r.Y + cy + dy, W: w, H: h}, c, radius, ed.blinkSince, breath)
 	}
 }
 

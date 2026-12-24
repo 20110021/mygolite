@@ -419,6 +419,10 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	ed.turnSource(&old, lv)
 	lv.setHeight(h)
 	lv.turn = ed.newTurn(&old, lv)
+	if n := lv.displayLen(); old.t == nil && lv.id == ed.broke && n > 0 && n <= maxTurn && !ed.motion().HardText {
+		// The text that a line break took here from the line before.
+		lv.turn = &turn{from: &lineView{}, parts: []part{{end: n, gap: spring{x: 1}}}}
+	}
 }
 
 // layGoal returns how far down a long line p is to be laid out at once: to

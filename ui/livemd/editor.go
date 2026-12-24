@@ -122,6 +122,10 @@ type editor struct {
 	glideLoop  *ui.FrameLoop
 	cover      cover
 	pics       pictures
+	// left are the carets that fade where they were, the last last, and
+	// arrived is when the caret came to its line, or zero (flow.go).
+	left    []leftCaret
+	arrived time.Time
 	// grids are the tables', by the lines they start on.
 	grids map[uint64]*tableGrid
 	// gap is the line that files dragged over the editor would go before,
@@ -129,6 +133,10 @@ type editor struct {
 	gap, dropped int
 	// deleted says the last edit took text and put none in its place.
 	deleted bool
+	// joined says it joined lines, and broke is the line that the text
+	// after a line break it put in went to, or 0.
+	joined  bool
+	broke   uint64
 	gliding bool
 	// pointing says a right-click is moving the caret, and whole that keys
 	// moved it: the picture of an image it goes to shows too. wholeY is
@@ -451,9 +459,11 @@ func (ed *editor) sync() {
 	d := ed.doc
 	edited := d.version != ed.version
 	if edited {
+		defer ed.makeWay()()
 		old := ed.text
 		c, ok := d.since(ed.version)
 		ed.text, ed.version = d.text, d.version
+		ed.joined, ed.broke = false, 0
 		if !ok {
 			ed.setIDs(ed.newIDs(ed.text.ParagraphCount()))
 		} else {
@@ -493,6 +503,7 @@ func (ed *editor) setIDs(ids []uint64) {
 func (ed *editor) moveIDs(old source, c change) {
 	a := old.paraAt(c.start)
 	oldLines, newLines := old.paraAt(c.oldEnd)-a+1, ed.text.paraAt(c.newEnd)-a+1
+	ed.joined = newLines == 1 && oldLines > 1 && c.newEnd == c.start
 	if oldLines == newLines {
 		return
 	}
@@ -506,6 +517,9 @@ func (ed *editor) moveIDs(old source, c change) {
 	ids := make([]uint64, 0, len(ed.ids)+come-gone)
 	ids = append(ids, ed.ids[:at]...)
 	ids = append(ids, ed.newIDs(come)...)
+	if at == a+1 && gone == 0 && come == 1 {
+		ed.broke = ed.lastID
+	}
 	ed.setIDs(append(ids, ed.ids[at+gone:]...))
 }
 

@@ -79,10 +79,11 @@ func (s spring) rests() bool { return abs32(s.x) < 0.25 && abs32(s.v) < 15 }
 type slide struct {
 	id     uint64
 	cx, cy float32
+	h      float32 // how high it is
 	x, y   spring
 	at     time.Time
 	// typed says an edit moved the caret: it slides along its line, and
-	// goes to another at once, its text not swept over.
+	// goes to another at once, its text not swept over (flow.go).
 	typed bool
 }
 
@@ -514,13 +515,16 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 	b, _ := textOf(lv.t)
 	n0, n1 := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
 	pre, suf := common(a, b)
-	if n1-suf-pre > maxTyped {
+	gap := float32(typedGap)
+	if ed.joined && lv.key.compose == "" {
+		gap = 1 // the text of the line that joined this one
+	} else if n1-suf-pre > maxTyped {
 		return nil
 	}
 	tr := &turn{from: old}
 	ed.slideParts(tr, old, lv, 0, 0, pre)
 	if n1-suf > pre {
-		tr.add(part{end: n1 - suf, gap: spring{x: typedGap}})
+		tr.add(part{end: n1 - suf, gap: spring{x: gap}})
 	}
 	ed.slideParts(tr, old, lv, n0-suf, n1-suf, n1)
 	for _, p := range tr.parts {
