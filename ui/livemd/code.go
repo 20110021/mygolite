@@ -80,8 +80,8 @@ func (lv *lineView) folded() bool {
 }
 
 // drawCode paints the part of a code block's background that is in the row r
-// of one of its lines.
-func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect) {
+// of one of its lines, seen as much as a.
+func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect, a float32) {
 	gap := ed.look.size * codeGap
 	row := ui.Rect{X: r.X + ed.margin(r.W), Y: r.Y, W: ed.column(r.W), H: r.H}
 	box := row
@@ -97,10 +97,10 @@ func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect) {
 		box.Y -= 2 * codeRadius
 		box.H += 2 * codeRadius
 	default:
-		p.Fill(box, ed.look.CodeBlock, 0)
+		p.Fill(box, ed.look.CodeBlock.Alpha(a), 0)
 		return
 	}
-	p.Clip(row, 0, func() { p.Fill(box, ed.look.CodeBlock, codeRadius) })
+	p.Clip(row, 0, func() { p.Fill(box, ed.look.CodeBlock.Alpha(a), codeRadius) })
 }
 
 // code returns how line p reads, and what it is to a code block.
@@ -227,8 +227,8 @@ func (ed *editor) leaveCode() bool {
 	info := ed.codeAt(p)
 	next := p + 1
 	switch {
-	case ed.anchor != ed.caret:
-		return false
+	case ed.anchor != ed.caret || ed.source:
+		return false // the fence is a line as others
 	case info.code == codeClosing:
 	case info.code == codeBody && next < n && ed.codeAt(next).code == codeClosing:
 		next++

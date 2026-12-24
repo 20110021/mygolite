@@ -32,18 +32,6 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		defer ed.drawGap(p, i, lv, r)
 	}
 	open := lv.opened()
-	if lv.info.code != noCode {
-		ed.drawCode(p, lv, r)
-	}
-	if lv.key.pic != nil {
-		ed.drawPicture(p, lv, k.pic, r)
-	}
-	if lv.key.grid != nil && open < 1 {
-		ed.drawGrid(p, i, lv, k, r, 1-open)
-	}
-	if open == 0 {
-		return
-	}
 	// How far the line is on its way from its last layout, if it is.
 	tr, togo := lv.turn, float32(0)
 	var parts []part
@@ -61,6 +49,23 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			}
 			p.AnimationFrame()
 		}
+	}
+	come := float32(1) // how much of it is seen
+	if tr != nil && tr.was > 0 {
+		come = 1 - tr.was*togo
+		ed.drawWas(p, i, tr.from, r, tr.was*togo*togo)
+	}
+	if lv.info.code != noCode {
+		ed.drawCode(p, lv, r, come)
+	}
+	if lv.key.pic != nil {
+		ed.drawPicture(p, lv, k.pic, r, come)
+	}
+	if lv.key.grid != nil && open < 1 {
+		ed.drawGrid(p, i, lv, k, r, come*(1-open))
+	}
+	if open == 0 {
+		return
 	}
 	hung, _ := lv.t.(*hungText)
 	if hung != nil {
@@ -94,8 +99,8 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	}
 	// colorAt returns the color of display rune i, of run rn or nil.
 	colorAt := func(i int, rn *run) style.Color {
-		if open < 1 {
-			return ed.colorOf(rn).Alpha(open)
+		if a := open * come; a < 1 {
+			return ed.colorOf(rn).Alpha(a)
 		}
 		if i >= current.start && i < current.end {
 			return lk.MatchText
@@ -129,7 +134,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		}
 		ed.drawLead(p, hung, marks, in, x, y)
 	}
-	if tr != nil {
+	if tr != nil && tr.was == 0 {
 		ed.drawGhosts(p, tr, x, y)
 		ed.drawTurn(p, lv, tr, parts, togo, x, y, colorAt)
 	} else {

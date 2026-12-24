@@ -45,6 +45,9 @@ type Options struct {
 	// Search, if set, is a search of the document, whose matches the editor
 	// marks while it shows.
 	Search *Search
+	// SourceFunc, if set, has the editor show the source as it is written
+	// while it returns true, of a document that is Markdown all the same.
+	SourceFunc func() bool
 	// Viewport, if set, is where the document opens, and tells what the
 	// editor shows of it.
 	Viewport *Viewport
@@ -160,6 +163,8 @@ type editor struct {
 	// quiet says that the user has done nothing in the text yet: a document
 	// opens to be read, without the marks where its caret happens to be.
 	quiet bool
+	// source says that the source shows (Options.SourceFunc).
+	source bool
 
 	// An input method's composition at the caret, its caret composeCaret
 	// runes in, and composeSelected what it selects in it, in UTF-16
@@ -231,6 +236,9 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if f := ed.opts.LineCharsFunc; f != nil {
 		ed.lineChars, ed.opts.MaxWidth = ui.Untrack(f), 0
 	}
+	if f := ed.opts.SourceFunc; f != nil {
+		ed.source = ui.Untrack(f)
+	}
 	ui.Untrack(ed.setLook) // and again as lines are measured
 	if f := ed.opts.ImageDirFunc; f != nil {
 		ed.pics.dir = ui.Untrack(f)
@@ -296,6 +304,9 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	}
 	if f := ed.opts.LineCharsFunc; f != nil {
 		ui.Watch(f, func(n, _ int) { ed.setSize(ed.opts.FontSize, n) })
+	}
+	if f := ed.opts.SourceFunc; f != nil {
+		ui.Watch(f, func(on, _ bool) { ed.setSource(on) })
 	}
 	if f := ed.opts.CoverFunc; f != nil {
 		ui.Watch(func() [2]float32 { w, h := f(); return [2]float32{w, h} }, func(c, _ [2]float32) { ed.setCover(c[0], c[1]) })
@@ -470,7 +481,7 @@ func (ed *editor) sync() {
 	d := ed.doc
 	edited := d.version != ed.version
 	if edited {
-		defer ed.makeWay()()
+		defer ed.makeWay(wayLines*ed.look.rowHeight() + 1)()
 		old := ed.text
 		c, ok := d.since(ed.version)
 		if d.reloaded > ed.version && ed.width > 0 {

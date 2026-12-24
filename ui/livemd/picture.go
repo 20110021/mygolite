@@ -428,15 +428,15 @@ func (ed *editor) openStep(f ui.Frame) bool {
 }
 
 // drawPicture paints the picture of a line in r, its row's box.
-func (ed *editor) drawPicture(p *ui.Painter, lv *lineView, selected bool, r ui.Rect) {
+func (ed *editor) drawPicture(p *ui.Painter, lv *lineView, selected bool, r ui.Rect, a float32) {
 	pic, lk := lv.key.pic, &ed.look
 	col := ed.column(r.W)
 	w, h := ed.pictureSize(pic, col)
 	box := ui.Rect{X: r.X + lv.left + (col-w)/2, Y: r.Y + lv.above + lv.textH*lv.opened() + ed.pictureGap(), W: w, H: h}
 	switch {
 	case pic.shown.err != nil:
-		p.Fill(box, lk.Text.Alpha(0.03), pictureRadius)
-		p.Border(box, style.Palette.Border, 1, pictureRadius)
+		p.Fill(box, lk.Text.Alpha(0.03*a), pictureRadius)
+		p.Border(box, style.Palette.Border.Alpha(a), 1, pictureRadius)
 		msg := pic.shown.err.Error()
 		if f := ed.opts.ImageErrorFunc; f != nil {
 			msg = f(pic.shown.err)
@@ -448,13 +448,17 @@ func (ed *editor) drawPicture(p *ui.Painter, lv *lineView, selected bool, r ui.R
 		if n := runeOffset(dest, 300); n < len(dest) {
 			dest = dest[:n]
 		}
-		a, b := line(msg, 0.8125), line(dest, 0.75)
+		top, under := line(msg, 0.8125), line(dest, 0.75)
 		gap := lk.size / 4
-		y := box.Y + (h-a.Height-gap-b.Height)/2
-		p.Text(a, box.X+(w-a.Width)/2, y, lk.Text)
-		p.Text(b, box.X+(w-b.Width)/2, y+a.Height+gap, lk.Muted)
+		y := box.Y + (h-top.Height-gap-under.Height)/2
+		p.Text(top, box.X+(w-top.Width)/2, y, lk.Text.Alpha(a))
+		p.Text(under, box.X+(w-under.Width)/2, y+top.Height+gap, lk.Muted.Alpha(a))
 	case pic.shown.bitmap == nil:
-		p.Fill(box, lk.Text.Alpha(0.03), pictureRadius)
+		p.Fill(box, lk.Text.Alpha(0.03*a), pictureRadius)
+	case a < 1:
+		p.Clip(box, pictureRadius, func() {
+			p.ImageRegion(pic.shown.bitmap, ui.Rect{}, box, ui.ImageOptions{Tint: style.RGBA(255, 255, 255, a)})
+		})
 	default:
 		p.Clip(box, pictureRadius, func() { p.Image(pic.shown.bitmap, box, ui.FillBox) })
 	}

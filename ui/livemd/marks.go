@@ -34,6 +34,8 @@ const (
 	lead
 	// never is what no one is to see: a stray carriage return.
 	never
+	// written marks show as the text does, in the source (sourceview.go).
+	written
 )
 
 // segment is a piece of a line that reads one way, from the end of the one
@@ -70,6 +72,8 @@ type lineInfo struct {
 	// between them, and indent is how many runes indent it.
 	body   bool
 	indent int
+	// raw says it is the source that shows (sourceview.go).
+	raw bool
 	// image says an image is all there is on the line, and dest is its
 	// address.
 	image bool

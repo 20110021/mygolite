@@ -267,7 +267,7 @@ func (ed *editor) found(i int, lv *lineView) []match {
 // does not show, as a link's address, and whether it does not.
 func (ed *editor) matchHidden() (int, bool) {
 	s := ed.searching()
-	if s == nil || s.at() < 0 {
+	if s == nil || s.at() < 0 || ed.source {
 		return 0, false
 	}
 	a := min(ed.doc.anchor, ed.doc.caret)

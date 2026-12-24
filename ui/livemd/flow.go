@@ -91,15 +91,16 @@ func (ed *editor) arriving(now time.Time) float32 {
 }
 
 // makeWay has the lines glide to where an edit, which changes the text next,
-// puts them, and returns what to call after it, for the caret.
-func (ed *editor) makeWay() func() {
+// puts them, unless one is to go further than most, and returns what to call
+// after it, for the caret.
+func (ed *editor) makeWay(most float32) func() {
 	if !ed.focused || ed.motion().HardText {
 		return func() {}
 	}
 	// The spring that all else moves on, as the list has it.
 	w := 4.744 / ed.motion().Settle.Seconds()
 	period := time.Duration(2 * math.Pi / w * float64(time.Second))
-	ed.list.GlideRows(ui.Animation{Spring: ui.SpringOptions{Duration: period, Precision: 0.1}}, wayLines*ed.look.rowHeight()+1)
+	ed.list.GlideRows(ui.Animation{Spring: ui.SpringOptions{Duration: period, Precision: 0.1}}, most)
 	at, above, ok := ed.caretSpot()
 	return func() {
 		if ok && !ed.still {

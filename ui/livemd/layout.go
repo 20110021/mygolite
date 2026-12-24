@@ -230,6 +230,9 @@ func (ed *editor) read(lv *lineView, p int) {
 	}
 	s, at := ed.text.line(p)
 	info := ed.doc.read(s, at)
+	if ed.source && !ed.doc.plain {
+		info = sourceLine(info)
+	}
 	if lv.info != nil && lv.info.same(info) {
 		// It may have moved in the source.
 		lv.info.groups, lv.info.levels, lv.info.start, lv.info.block = info.groups, info.levels, info.start, info.block
@@ -266,7 +269,7 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 	if ed.compose != "" && ed.caretPara() == p {
 		k.compose, k.composeAt = ed.composeShown, ed.caret-ed.text.paraStart(p)
 		var asked bool
-		if k.composeAs, asked = ed.asked(); !asked {
+		if k.composeAs, asked = ed.asked(); !asked || ed.source {
 			k.composeAs = lv.info.typing(k.composeAt)
 		}
 	}
@@ -338,7 +341,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		n := runeOffset(rest, s.end-at)
 		piece := rest[:n]
 		rest = rest[n:]
-		mark := s.role != content
+		mark := s.role != content && s.role != written
 		if s.hides(k.revealed) {
 			lv.hidden = append(lv.hidden, hiddenRunes{at, s.end, s.role == prefix})
 			piece = ""

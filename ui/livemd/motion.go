@@ -253,6 +253,10 @@ type turn struct {
 	out  [][2]int
 	// parts are the runes of the line as it is, in order.
 	parts []part
+	// was, unless 0, says that the line is another altogether, as a heading
+	// that is source now: all of what it was, seen as much as that, fades
+	// out while what it is fades in.
+	was float32
 	// lead says the marks of its lead come or go too.
 	lead bool
 	// ghosts are the runes deleted that still show, the last deleted last.
@@ -283,6 +287,9 @@ const maxTurn = 4000
 // newTurn returns the way from old, the line as it was laid out, to lv, or
 // nil if no mark came or went, or the two are too unlike.
 func (ed *editor) newTurn(old, lv *lineView) *turn {
+	if old.t != nil && old.info.raw != lv.info.raw && (old.key.folds || lv.key.folds || !alike(old, lv)) {
+		return ed.newFade(old, lv)
+	}
 	tr := ed.fadeDeleted(ed.textTurn(old, lv), old, lv)
 	if old.t != nil && old.key.lead != lv.key.lead && old.key.gen == lv.key.gen && old.info.lead() > 0 && lv.info.lead() > 0 {
 		if tr == nil {
@@ -373,6 +380,20 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 	}
 	if !marks {
 		return ed.typedTurn(old, lv)
+	}
+	return tr
+}
+
+// newFade returns the way from old to lv, which has nothing of it to move.
+func (ed *editor) newFade(old, lv *lineView) *turn {
+	if ed.still || old.key.width != lv.key.width || old.key.gen != lv.key.gen || old.info.runes > maxTurn || lv.info.runes > maxTurn {
+		return nil
+	}
+	tr := &turn{from: old, was: 1}
+	if t := old.turn; t != nil && t.was > 0 && !t.since.IsZero() {
+		// As far as it had come.
+		d := max(ed.c.Now().Sub(t.since), 0)
+		tr.was = max(1-t.was*(spring{x: 1}).after(d, ed.motion().Settle).x, 0.01)
 	}
 	return tr
 }
