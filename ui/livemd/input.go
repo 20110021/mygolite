@@ -1,6 +1,8 @@
 package livemd
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/internal/l10n"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/rope"
@@ -309,39 +311,59 @@ func (ed *editor) vertical(lines int, extend bool) {
 	}
 	pos := text.CaretPosition{Index: lv.display(ed.caret - ps), Affinity: ed.affinity}
 	count := ed.text.ParagraphCount()
-	for step := 0; step < abs(lines); step++ {
-		moved := false
-		_, _, ly, lh := lv.t.line(pos)
-		try := ly + lh + 1
-		if lines < 0 {
-			try = ly - 1
-		}
-		if _, th := lv.t.size(); try >= 0 && try < th {
-			np := lv.t.positionAt(ed.desiredX, try)
-			if _, _, ny, _ := lv.t.line(np); ny != ly {
-				pos, moved = np, true
+	walk := func(steps int) {
+		for ; steps > 0; steps-- {
+			_, _, ly, lh := lv.t.line(pos)
+			try := ly + lh + 1
+			if lines < 0 {
+				try = ly - 1
+			}
+			if _, th := lv.t.size(); try >= 0 && try < th {
+				np := lv.t.positionAt(ed.desiredX, try)
+				if _, _, ny, _ := lv.t.line(np); ny != ly {
+					pos = np
+					continue
+				}
+			}
+			switch {
+			case lines < 0 && i > 0:
+				i--
+				lv = ed.view(i, w)
+				layAll(lv.t)
+				_, th := lv.t.size()
+				pos = lv.t.positionAt(ed.desiredX, max(th-1, 0))
+			case lines < 0:
+				pos = text.CaretPosition{}
+				return
+			case i+1 < count:
+				i++
+				lv = ed.view(i, w)
+				pos = lv.t.positionAt(ed.desiredX, 0)
+			default:
+				pos = text.CaretPosition{Index: lv.displayLen()}
+				return
 			}
 		}
-		if moved {
-			continue
-		}
-		switch {
-		case lines < 0 && i > 0:
-			i--
-			lv = ed.view(i, w)
-			layAll(lv.t)
+	}
+	_, _, was, _ := lv.t.line(pos)
+	walk(abs(lines))
+	if _, _, ly, lh := lv.t.line(pos); lines > 0 && ed.text.paraStart(i) == ps && ly > was {
+		// The link the caret leaves closes, and what is after that moves
+		// up: it goes to the line that is then there, or on from the last.
+		open := lv
+		if lv = ed.closed(i, open, ps+open.undisplay(pos.Index), w); lv != open {
+			y := ly + lh/2
 			_, th := lv.t.size()
-			pos = lv.t.positionAt(ed.desiredX, max(th-1, 0))
-		case lines < 0:
-			pos = text.CaretPosition{}
-			step = abs(lines)
-		case lines > 0 && i+1 < count:
-			i++
-			lv = ed.view(i, w)
-			pos = lv.t.positionAt(ed.desiredX, 0)
-		default:
-			pos = text.CaretPosition{Index: lv.displayLen()}
-			step = abs(lines)
+			if y >= th {
+				layAll(lv.t)
+				_, th = lv.t.size()
+			}
+			if y < th {
+				pos = lv.t.positionAt(ed.desiredX, y)
+			} else {
+				pos = text.CaretPosition{Index: lv.displayLen()}
+				walk(min(int((y-th)/lh)+1, lines))
+			}
 		}
 	}
 	at := ed.text.paraStart(i) + lv.undisplay(pos.Index)
@@ -351,6 +373,23 @@ func (ed *editor) vertical(lines int, extend bool) {
 	desired := ed.desiredX
 	ed.moveTo(at, pos.Affinity, extend)
 	ed.desiredX, ed.hasDesired = desired, true
+}
+
+// closed returns line p, which lv shows, as it is with the caret at rune at,
+// when that closes a link before it, or lv.
+func (ed *editor) closed(p int, lv *lineView, at int, width float32) *lineView {
+	b := ed.text.byteOf(at)
+	if !slices.ContainsFunc(lv.key.revealed[:], func(g int) bool {
+		return g >= 0 && lv.info.groups[g].link && lv.info.groups[g].end <= b
+	}) {
+		return lv
+	}
+	was, wrote := ed.revealAt, ed.revealWrote
+	ed.revealAt, ed.revealWrote = b, false
+	out := &lineView{id: lv.id}
+	ed.layout(out, p, width)
+	ed.revealAt, ed.revealWrote = was, wrote
+	return out
 }
 
 func abs(v int) int {

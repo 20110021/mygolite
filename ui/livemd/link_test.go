@@ -246,3 +246,58 @@ func TestSearchInLink(t *testing.T) {
 		tt.Close()
 	}
 }
+
+// Down from a link goes to the line below as it is once the link has closed,
+// not to where the text that was there moves.
+func TestDownFromLink(t *testing.T) {
+	const address = "https://example.com/a/long/way.html"
+	const head = "长网址放在句子中间：他抬头看见[远处的灯火"
+	at := len([]rune(head))
+	line := func(ed *editor) (p, n int, x float32) { // the caret's, and which of its lines
+		p = ed.caretPara()
+		lv := ed.view(p, ed.width)
+		x, y, h := ed.caretIn(p, lv)
+		return p, int((y + h/2) / ed.look.rowHeight()), x
+	}
+	tail := "](" + address + ")一点点亮起来，风从河面上吹过来，楼下的门响了一声。"
+	tt, ed := newWriter(t, head+tail+"\n\n尾行也有一些字，比那一处还要长一点，好让光标回到原来的地方", at)
+	defer tt.Close()
+	_, _, x := line(ed)
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if p, n, x1 := line(ed); p != 0 || n != 1 || x1 > x+1 || strings.Contains(shown(ed, 0), "http") {
+		t.Errorf("down goes to line %d of %d, at %v from %v, showing %q", n, p, x1, x, shown(ed, 0))
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown)
+	if p, n, x1 := line(ed); p != 2 || n != 0 || x1 < x-16 || x1 > x+16 {
+		t.Errorf("then down goes to line %d of %d, at %v from %v", n, p, x1, x)
+	}
+	// Without a line left below, it goes to the next paragraph.
+	short := head + "](" + address + ")一点点亮起来"
+	tt2, ed2 := newWriter(t, short+"\n尾", at)
+	defer tt2.Close()
+	for k := 0; ed2.caretPara() == 0; k++ {
+		b := ed2.text.byteOf(ed2.caret)
+		if in := b > strings.Index(short, "[") && b < strings.Index(short, "一点"); !in || k > 4 {
+			t.Fatalf("down goes to %d, beside the link in its line", ed2.caret)
+		}
+		tt2.Key(0, ui.KeyDown)
+		tt2.Frame()
+	}
+	// From the last line of all, to its end.
+	tt3, ed3 := newWriter(t, "看[灯火](u)一点", 3)
+	defer tt3.Close()
+	tt3.Key(0, ui.KeyDown)
+	if ed3.caret != ed3.doc.Len() {
+		t.Errorf("down from the last line goes to %d", ed3.caret)
+	}
+	// The selection goes there too.
+	ed.moveTo(at, 0, false)
+	settle(tt)
+	tt.Key(ui.Shift, ui.KeyDown)
+	tt.Frame()
+	if _, n, _ := line(ed); n != 1 || ed.anchor != at {
+		t.Errorf("selecting down goes to line %d, from %d", n, ed.anchor)
+	}
+}
