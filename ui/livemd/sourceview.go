@@ -73,6 +73,9 @@ func (ed *editor) drawWas(p *ui.Painter, i int, lv *lineView, r ui.Rect, a float
 			p.TextColored(l, r.X+lv.left+x, r.Y+lv.above+y, ed.look.Text, func(c int) (style.Color, bool) {
 				return ed.colorOf(lv.runAt(r0 + c)).Alpha(a), true
 			})
+			ed.drawLines(p, l, r.X+lv.left+x, r.Y+lv.above+y, r0, lv.runs, ed.look.styleOf(lv.info).Size, func(_ int, rn *run) linePiece {
+				return linePiece{rn.end, 0, a, ed.colorOf(rn).Alpha(a)}
+			})
 		})
 	}
 }

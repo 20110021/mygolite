@@ -53,3 +53,24 @@ func TestNoIndentedCode(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoTildes(t *testing.T) {
+	struck := func(ext Extensions, src string) (n int) {
+		d := New(ext)
+		d.Set(src)
+		for _, x := range d.Inlines(1) {
+			if x.Kind == Strikethrough {
+				n++
+			}
+		}
+		return n
+	}
+	for _, src := range []string{"~a~", "好 ~谢谢~ 啊"} {
+		if a, b := struck(Default, src), struck(Default|ExtTwoTildes, src); a != 1 || b != 0 {
+			t.Errorf("%q is struck %d times, and %d with two tildes only", src, a, b)
+		}
+	}
+	if struck(Default|ExtTwoTildes, "~~a~~ ~b") != 1 {
+		t.Error("two tildes do not strike")
+	}
+}

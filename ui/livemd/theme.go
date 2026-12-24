@@ -22,6 +22,8 @@ type Theme struct {
 	// QuoteBar is the color of the bar beside a quote. The markers of
 	// lists are Muted.
 	QuoteBar style.Color
+	// LinkLine is the color of the line under a link.
+	LinkLine style.Color
 	// CodeFont is the family of code, CodeSize its size beside the
 	// text's, Code its color and CodeBackground what is behind it.
 	CodeFont             string
@@ -47,8 +49,8 @@ type HeadingStyle struct {
 
 var defaultTheme = Theme{
 	Match: style.Palette.Text.Alpha(0.12), MatchCurrent: style.Palette.Text, MatchText: style.Palette.Background,
-	QuoteBar: style.Palette.TextMuted.Alpha(0.35),
-	Text:     style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
+	QuoteBar: style.Palette.TextMuted.Alpha(0.35), LinkLine: style.Palette.TextMuted.Alpha(0.6),
+	Text: style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
 	Caret: style.Palette.Text, Selection: style.Palette.Selection, Muted: style.Palette.TextMuted,
 	CaretWidth: 1.75,
 	CodeFont:   "monospace", CodeSize: 0.9, Code: style.Palette.Text, CodeBackground: style.Palette.SurfaceHover,
@@ -81,7 +83,7 @@ func (t Theme) resolve() Theme {
 		def style.Color
 	}{
 		{&t.Mark, d.Mark}, {&t.Heading, t.Text}, {&t.Caret, d.Caret}, {&t.Selection, d.Selection},
-		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.Code, d.Code},
+		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.LinkLine, d.LinkLine}, {&t.Code, d.Code},
 		{&t.Match, d.Match}, {&t.MatchCurrent, d.MatchCurrent}, {&t.MatchText, d.MatchText}, {&t.CodeBackground, d.CodeBackground}, {&t.CodeBlock, defaultCodeBlock},
 	} {
 		if !c.c.IsSet() {
@@ -129,6 +131,8 @@ type run struct {
 	end       int
 	color, bg style.Color
 	radius    float32
+	// strike and under say a line goes through it, or under it (lines.go).
+	strike, under bool
 }
 
 // run returns how text of a line of a heading of level, or 0, that reads as
@@ -149,8 +153,9 @@ func (lk *look) run(l looks, level int, mark bool) (run, text.Span) {
 		sp.Family, sp.Size = lk.CodeFont, base.Size*lk.CodeSize
 		r.color, r.bg, r.radius = lk.Code, lk.CodeBackground, max(3, sp.Size/4)
 	}
+	r.strike = l&struck != 0
 	if mark {
-		r.color = lk.Mark
+		r.color, r.strike = lk.Mark, false
 	}
 	return r, sp
 }

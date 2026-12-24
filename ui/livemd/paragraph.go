@@ -56,7 +56,7 @@ func (d *Document) SetIndent(in Indent) {
 // extensions returns what the editor reads of Markdown: an item is one from
 // its marker on, before its text is typed.
 func (d *Document) extensions() parser.Extensions {
-	ext := parser.Default | parser.ExtFrontmatter | parser.ExtOpenItems
+	ext := parser.Default | parser.ExtFrontmatter | parser.ExtOpenItems | parser.ExtTwoTildes
 	if d.indent != IndentNone {
 		ext |= parser.ExtNoIndentedCode
 	}

@@ -16,6 +16,7 @@ const (
 	strong looks = 1 << iota
 	emphasis
 	code
+	struck
 )
 
 // role is what a piece of a line is to Markdown.
@@ -306,6 +307,8 @@ func (r *lineReader) readRange(in []parser.Inline, from, to int, look looks, gro
 			inner, chars, n = strong, "*_", 2
 		case parser.Emphasis:
 			inner, chars = emphasis, "*_"
+		case parser.Strikethrough:
+			inner, chars, n = struck, "~", 2
 		case parser.Code:
 			inner, chars = code, "`"
 			if x.Start >= r.start {

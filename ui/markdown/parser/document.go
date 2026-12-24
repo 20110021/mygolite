@@ -66,6 +66,9 @@ const (
 	// paragraphs, where CommonMark has code: only a fence makes that. It
 	// is not in Default.
 	ExtNoIndentedCode
+	// ExtTwoTildes has ExtStrikethrough take two tildes, and one for text:
+	// Chinese prose ends a drawn-out word with one. It is not in Default.
+	ExtTwoTildes
 
 	// GFM is GitHub Flavored Markdown, as its spec has it.
 	GFM = ExtTables | ExtTaskLists | ExtStrikethrough | ExtAutolinks | ExtTagFilter

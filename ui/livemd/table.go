@@ -392,6 +392,9 @@ func (ed *editor) drawGrid(p *ui.Painter, i int, lv *lineView, k paintKey, r ui.
 				}
 				return lk.Text.Alpha(shows), true
 			})
+			ed.drawLines(p, c.l, cx, cy, 0, c.runs, lk.size*cellSize, func(_ int, rn *run) linePiece {
+				return linePiece{rn.end, 0, shows, rn.color.Alpha(shows)}
+			})
 		}
 	})
 	if lv.info.table == tableRow && !lv.info.last {

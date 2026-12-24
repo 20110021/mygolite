@@ -9,7 +9,7 @@ import (
 )
 
 // render writes how the lines of src read with the marks hidden, and what
-// is strong, emphasized and code between <s>, <e> and <c>.
+// is strong, emphasized, struck and code between <s>, <e>, <d> and <c>.
 func render(src string) string {
 	t := newSource(src)
 	md := parser.New(new(Document).extensions())
@@ -32,7 +32,7 @@ func render(src string) string {
 			for _, x := range []struct {
 				l looks
 				s string
-			}{{code, "c"}, {emphasis, "e"}, {strong, "s"}} {
+			}{{code, "c"}, {emphasis, "e"}, {strong, "s"}, {struck, "d"}} {
 				if seg.look&x.l != 0 {
 					piece = "<" + x.s + ">" + piece + "</" + x.s + ">"
 				}
@@ -70,7 +70,11 @@ func TestReadLine(t *testing.T) {
 		{"- **a**\n- # b", "- <s>a</s>\n- h"[:len("- <s>a</s>\n")] + "h:- b"},
 		{"> *a*\n> # b", "> <e>a</e>\nh:> b"},
 		{"| **a** | b |\n|---|---|\n| `c` | d |", "| **a** | b |\n|---|---|\n| `c` | d |"}, // its cells have the styles
-		{"[**a**](u) ~~*b*~~", "[<s>a</s>](u) ~~<e>b</e>~~"},
+		{"[**a**](u) ~~*b*~~", "[<s>a</s>](u) <d><e>b</e></d>"},
+		{"他~~没有~~回头", "他<d>没有</d>回头"},
+		{"**~~a~~** ~~`b`~~", "<d><s>a</s></d> <d><c>b</c></d>"},
+		{"好~谢谢~再见 ~a~ ~~~b~~~", "好~谢谢~再见 ~a~ ~~~b~~~"}, // prose has one
+		{"~~跨\n行~~", "<d>跨</d>\n<d>行</d>"},
 		{"---\ntitle: **x**\n---\n\n*a*", "---\ntitle: **x**\n---\n\n<e>a</e>"},
 		{"a\rb\n**c**\r\nd", "ab\n<s>c</s>\nd"},
 	} {
@@ -115,7 +119,7 @@ func TestReadLineRandom(t *testing.T) {
 					if seg.end <= from {
 						t.Fatalf("%q line %d: %+v", src, p, info.segments)
 					}
-					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && strings.Trim(cut, "*_`# \t\r") != "" {
+					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && strings.Trim(cut, "*_`#~ \t\r") != "" {
 						t.Fatalf("%q line %d hides %q", src, p, cut)
 					}
 					from = seg.end

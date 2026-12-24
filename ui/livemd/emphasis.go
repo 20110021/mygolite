@@ -38,8 +38,16 @@ func markOf(kind parser.InlineKind) string {
 		return "**"
 	case parser.Emphasis:
 		return "*"
+	case parser.Strikethrough:
+		return "~~"
 	}
 	return ""
+}
+
+// splits reports whether emphasis that begins in an inline of a kind and ends
+// after it is written in two parts, one in it and one after it.
+func splits(kind parser.InlineKind) bool {
+	return markOf(kind) == "" || kind == parser.Strikethrough
 }
 
 // blockAt returns the last block that starts at or before byte i of the
@@ -238,7 +246,7 @@ func (p *passage) emphasize(src string, kind parser.InlineKind, on bool) ([]edit
 		}
 		p.runs(set, func(a, z int) {
 			for _, n := range p.nodes {
-				if markOf(n.kind) == "" || n.kind == kind || !crosses(a, z, n) {
+				if splits(n.kind) || n.kind == kind || !crosses(a, z, n) {
 					continue
 				}
 				for i := n.a; i < n.z; i++ {
@@ -266,10 +274,11 @@ func (p *passage) emphasize(src string, kind parser.InlineKind, on bool) ([]edit
 		edits = append(edits, edit{at, at, mark})
 	}
 	p.runs(set, func(a, z int) {
-		// A link has what is emphasized in it and what is after it apart.
+		// A link has what is emphasized in it and what is after it apart, and
+		// so has what is struck through.
 		cuts := []int{a, z}
 		for _, n := range p.nodes {
-			if markOf(n.kind) == "" && crosses(a, z, n) {
+			if splits(n.kind) && n.kind != kind && crosses(a, z, n) {
 				cuts = append(cuts, max(a, n.a), min(z, n.z))
 			}
 		}
@@ -504,7 +513,7 @@ func (d *Document) restyle(edits []edit, join bool) {
 var emphases = []struct {
 	look looks
 	kind parser.InlineKind
-}{{strong, parser.Strong}, {emphasis, parser.Emphasis}}
+}{{strong, parser.Strong}, {emphasis, parser.Emphasis}, {struck, parser.Strikethrough}}
 
 // typed is how what is typed next is to read, while the caret and the text
 // stay as they are.

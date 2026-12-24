@@ -84,6 +84,10 @@ func TestEmphasize(t *testing.T) {
 		{"bold", "`一[灯]`", "`一[灯]`"},
 		{"bold", "```\n[灯]\n```", "```\n[灯]\n```"},
 		{"bold", "\\*[灯]", "\\***[灯]**"},
+		// What is struck through stays so.
+		{"bold", "一~~灯[火~~二]", "一~~灯**[火**~~**二]**"},
+		{"bold", "[~~灯火~~]", "[~~**灯火**~~]"},
+		{"bold", "~~**[灯火]**~~", "~~[灯火]~~"},
 	} {
 		setMarked(tt, ed, c.from)
 		steps := len(ed.doc.undo)
@@ -141,6 +145,11 @@ func TestTypeEmphasized(t *testing.T) {
 		{"enter before", "一**|灯**", []any{key(ui.KeyEnter)}, "一\n|**灯**"},
 		{"code", "`灯|火`", []any{bold, "一"}, "`灯一|火`"},
 		{"over it", "一**[灯火]**", []any{"二"}, "一**二|**"},
+		{"struck", "~~灯|~~", []any{"火"}, "~~灯火|~~"},
+		{"struck words", "~~a|~~", []any{" ", "b"}, "~~a b|~~"},
+		{"struck and bold", "~~灯|~~", []any{bold, "火"}, "~~灯**火|**~~"},
+		{"struck, emptied and on", "一~~灯|~~", []any{key(ui.KeyBackspace), "火"}, "一~~火|~~"},
+		{"struck, enter", "~~灯|~~", []any{key(ui.KeyEnter)}, "~~灯~~\n|"},
 	} {
 		tt, ed := newTester(t, "", Options{FontSize: 16})
 		ed.doc.SetIndent(IndentTyped)

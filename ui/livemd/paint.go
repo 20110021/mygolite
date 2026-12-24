@@ -3,6 +3,7 @@ package livemd
 import (
 	"math"
 	"slices"
+	"sort"
 
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
@@ -142,6 +143,15 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			p.TextColored(l, x+lx, y+ly, lk.Text, func(c int) (style.Color, bool) {
 				return colorAt(r0+c, lv.runAt(r0+c)), true
 			})
+			ed.drawLines(p, l, x+lx, y+ly, r0, lv.runs, lk.styleOf(lv.info).Size, func(i int, rn *run) linePiece {
+				end := rn.end
+				for _, cut := range [...]int{current.start, current.end} {
+					if i < cut {
+						end = min(end, cut)
+					}
+				}
+				return linePiece{end, 0, open * come, colorAt(i, rn)}
+			})
 		})
 	}
 	if ed.text.Len() == 0 && ed.compose == "" && ed.opts.Placeholder != "" {
@@ -235,6 +245,18 @@ func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, 
 			}
 			return at.dx.x, col
 		})
+		ed.drawLines(p, l, x+lx, y+ly, r0, lv.runs, ed.look.styleOf(lv.info).Size, func(i int, rn *run) linePiece {
+			at, a := part{end: rn.end}, float32(1)
+			if k := sort.Search(len(parts), func(k int) bool { return parts[k].end > i }); k < len(parts) {
+				at = parts[k]
+				a = max(0, min(1-at.gap.x, 1))
+			}
+			c := colorAt(i, rn)
+			if a < 1 {
+				c = c.Alpha(a)
+			}
+			return linePiece{at.end, at.dx.x, a, c}
+		})
 	})
 }
 
@@ -257,6 +279,15 @@ func (ed *editor) drawGhosts(p *ui.Painter, tr *turn, x, y float32) {
 					return 0, style.Color{}
 				}
 				return g.dx.x, ed.colorOf(runAt(g.runs, i)).Alpha(a)
+			})
+			ed.drawLines(p, g.l, x+g.lx, y+g.ly, g.r0, g.runs, g.l.Params.Style.Size, func(i int, rn *run) linePiece {
+				switch {
+				case i < g.start:
+					return linePiece{end: g.start}
+				case i >= g.end:
+					return linePiece{end: rn.end}
+				}
+				return linePiece{g.end, g.dx.x, a, ed.colorOf(rn).Alpha(a)}
 			})
 		})
 	}

@@ -817,7 +817,7 @@ func (ip *inlineParser) handleDelim(c byte) {
 	start := ip.pos
 	ip.pos += n
 	node := ip.addLiteral(ip.s[start:ip.pos], start, ip.pos)
-	if c == '~' && n > 2 {
+	if c == '~' && (n > 2 || n == 1 && ip.ext&ExtTwoTildes != 0) {
 		return
 	}
 	if canOpen || canClose {
