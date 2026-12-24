@@ -5,6 +5,7 @@ package text
 import (
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"syscall"
@@ -252,6 +253,79 @@ func TestDWriteVariableWeight(t *testing.T) {
 		static := runWeights("中", Style{Size: 14, Family: "Arial", Weight: weight}, nil)
 		if len(runs) != 2 || len(static) != 1 || runs[1] != static[0] {
 			t.Errorf("H中 in %s %d drew %q, its fallback unlike Arial's %q", family, weight, runs, static)
+		}
+	}
+}
+
+// Naming the family Han characters fall back to draws them as falling back
+// does, in every weight and among text of every kind.
+func TestDWriteHanFamily(t *testing.T) {
+	words := []string{"他抬起头，", "看见远处的灯火", "「谁也没有再开口。」", "——", "……", "“夜”", "a quiet town", " ", "\n", "🌊", "𠮷野家", "龘靐", "かな", "한국어", "office", "1984", "\u3000"}
+	rng := rand.New(rand.NewPCG(9, 10))
+	s := newSystem()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.engine().(*dwrite)
+	e.hanRead, e.han = true, nil
+	for _, lang := range []string{"zh-Hans", "zh-Hans-CN", "zh-Hant", "ja"} {
+		name := e.hanFamily(Style{Size: 16, Lang: lang}, lang)
+		t.Logf("%s falls back to %q", lang, syscall.UTF16ToString(name))
+		if name == nil && lang == "zh-Hans" {
+			t.Error("Chinese is left to fall back")
+		}
+		for it := range 80 {
+			var b strings.Builder
+			for range 1 + rng.IntN(30) {
+				b.WriteString(words[rng.IntN(len(words))])
+			}
+			text := []rune(b.String())
+			style := Style{Size: float32(12 + rng.IntN(8)), Lang: lang, Weight: []int{0, 300, 600, 700}[rng.IntN(4)], Italic: rng.IntN(5) == 0}
+			var spans []Span
+			for at := 0; it%2 == 0 && at < len(text); {
+				at = min(at+1+rng.IntN(20), len(text))
+				spans = append(spans, Span{End: at, Weight: []int{0, 700}[rng.IntN(2)], Italic: rng.IntN(4) == 0, Family: []string{"", "", "", "Consolas"}[rng.IntN(4)]})
+			}
+			glyphs := func(falls bool) (out []Glyph) {
+				e.resetScratch()
+				e.hanFalls = falls
+				defer func() { e.hanFalls = false }()
+				for _, line := range e.shapeText(text, style, spans, 300, false, false) {
+					for _, run := range line.runs {
+						out = append(out, run.glyphs...)
+					}
+				}
+				return out
+			}
+			got := glyphs(false)
+			want := glyphs(true)
+			if len(got) != len(want) {
+				t.Fatalf("%q in %+v has %d glyphs, falling back %d", string(text), style, len(got), len(want))
+			}
+			for k, w := range want {
+				g := got[k]
+				if g.ID != w.ID || g.Font != w.Font || g.Cluster != w.Cluster || g.X-w.X > 0.01 || w.X-g.X > 0.01 {
+					t.Fatalf("%q in %+v draws %q in %s at %v, falling back in %s at %v", string(text), style, string(text[g.Cluster]), faceFamily(g.Font.native), g.X, faceFamily(w.Font.native), w.X)
+				}
+			}
+		}
+	}
+}
+
+// Text in Chinese takes about as long as in a font that has it.
+func BenchmarkDWriteChinese(b *testing.B) {
+	for _, family := range []string{"", "Microsoft YaHei"} {
+		for _, n := range []int{100, 500, 2000} {
+			text := []rune(strings.Repeat("风从河面吹来，没有标点的一整段文字。", n/18+1))[:n]
+			b.Run(fmt.Sprintf("%s/%d", family, n), func(b *testing.B) {
+				s := newSystem()
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				e := s.engine().(*dwrite)
+				for b.Loop() {
+					e.resetScratch()
+					e.shapeText(text, Style{Size: 16, Family: family, Lang: "zh-Hans"}, nil, 640, false, false)
+				}
+			})
 		}
 	}
 }

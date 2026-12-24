@@ -418,6 +418,11 @@ type dwrite struct {
 	han     []uint16
 	hanRead bool
 
+	// hanFamilies are the families of the system's that Han characters fall
+	// back to (hanFamily), and hanFalls leaves them to fall back, for tests.
+	hanFamilies map[hanKey][]uint16
+	hanFalls    bool
+
 	exists map[string]bool // whether the system has a family
 	// picks are the families of family lists (family), until the app
 	// registers a font.
@@ -549,18 +554,20 @@ func newDWrite() (*dwrite, error) {
 		return nil, err
 	}
 	e := &dwrite{
-		exists:    map[string]bool{},
-		picks:     map[string]familyPick{},
-		formats:   map[formatKey]uintptr{},
-		fallbacks: map[string]uintptr{},
-		faces:     map[faceKey]dwFace{},
-		fonts:     map[fontKey]*Font{},
-		ascii:     map[formatKey]*asciiFont{},
-		wholes:    map[wholeKey]*keptWhole{},
-		wrapFonts: map[formatKey]*wrapFont{},
-		textSeed:  maphash.MakeSeed(),
-		thin:      map[uintptr]bool{},
-		aliases:   map[string]string{},
+		exists: map[string]bool{},
+		picks:  map[string]familyPick{},
+
+		hanFamilies: map[hanKey][]uint16{},
+		formats:     map[formatKey]uintptr{},
+		fallbacks:   map[string]uintptr{},
+		faces:       map[faceKey]dwFace{},
+		fonts:       map[fontKey]*Font{},
+		ascii:       map[formatKey]*asciiFont{},
+		wholes:      map[wholeKey]*keptWhole{},
+		wrapFonts:   map[formatKey]*wrapFont{},
+		textSeed:    maphash.MakeSeed(),
+		thin:        map[uintptr]bool{},
+		aliases:     map[string]string{},
 	}
 	hr, _, _ := procDWriteCreate.Call(factoryTypeShared, uintptr(unsafe.Pointer(&iidIDWriteFactory)), uintptr(unsafe.Pointer(&e.factory)))
 	if failed(hr) || e.factory == 0 {
@@ -1522,7 +1529,127 @@ func (e *dwrite) typeset(objects *layoutObjects, layout uintptr, style Style, sp
 			}
 		}
 	}
+	e.setHanFamilies(layout, style, spans, text, textRange)
 	setObjects(objects, layout, spans, units)
+}
+
+// hanKey is what the family Han characters fall back to depends on: the text
+// format, of no size, and their locale.
+type hanKey struct {
+	format formatKey
+	locale string
+}
+
+// setHanFamilies names the family of Han characters and their punctuation
+// that the text's lacks, but where a span has a family of its own.
+// DirectWrite takes hundreds of times as long to fall back to it, and by the
+// square of how many there are.
+func (e *dwrite) setHanFamilies(layout uintptr, style Style, spans []Span, text []rune, textRange func(from, to int) uintptr) {
+	if e.hanFalls || !slices.ContainsFunc(text, isCJK) {
+		return
+	}
+	var runs []langRun
+	span := 0
+	eachLang(text, style.Lang, spans, func(i int, lang string) {
+		for span < len(spans) && spans[span].End <= i {
+			span++
+		}
+		if isCJK(text[i]) && (span == len(spans) || spans[span].Family == "") {
+			runs = addLangRun(runs, i, lang)
+		}
+	})
+	for _, run := range runs {
+		if name := e.hanFamily(style, run.lang); name != nil {
+			r := textRange(run.start, run.end)
+			call(layout, layoutSetFontCollection, e.collection(false), r)
+			call(layout, layoutSetFontFamilyName, uintptr(unsafe.Pointer(&name[0])), r)
+		}
+	}
+}
+
+// hanFamily returns the family of the system's that Han characters in a
+// language fall back to in a style, "" being the user's, or nil if its own
+// has them or naming the family would draw them otherwise.
+func (e *dwrite) hanFamily(style Style, lang string) []uint16 {
+	family, custom := e.family(style.Family)
+	locale := e.localeName(lang)
+	if lang == "" {
+		if han := e.userHan(); han != nil {
+			locale = han
+		}
+	}
+	key := hanKey{formatKey{style.Family, family, custom, style.weight(), style.Italic, 0, style.Lang}, syscall.UTF16ToString(locale)}
+	if name, ok := e.hanFamilies[key]; ok {
+		return name
+	}
+	if len(e.hanFamilies) >= 256 {
+		clear(e.hanFamilies)
+	}
+	name := e.fallenFamily(style, locale)
+	if name != nil && strings.EqualFold(syscall.UTF16ToString(name), family) {
+		name = nil
+	}
+	e.hanFamilies[key] = name
+	return name
+}
+
+// fallenFamily returns the family that a Han character in a locale falls
+// back to in a style, or nil if naming it does not draw the same glyph.
+func (e *dwrite) fallenFamily(style Style, locale []uint16) []uint16 {
+	const all = uintptr(1) << 32 // the one code unit
+	han := [...]uint16{'字'}
+	// shaped returns the font and glyph of the character in a family, or
+	// that it falls back to, and calls fn with its face.
+	shaped := func(name []uint16, fn func(face uintptr)) (*Font, uint16) {
+		format := e.format(style)
+		if format == 0 {
+			return nil, 0
+		}
+		var layout uintptr
+		if failed(method[func(this uintptr, text *uint16, n uint32, format uintptr, width, height float32, out *uintptr) uintptr](e.factory, factoryCreateTextLayout)(
+			e.factory, &han[0], 1, format, 0, maxLayoutHeight, &layout)) {
+			return nil, 0
+		}
+		defer release(layout)
+		call(layout, formatSetWordWrapping, wordWrappingNoWrap)
+		call(layout, layoutSetLocaleName, uintptr(unsafe.Pointer(&locale[0])), all)
+		if name != nil {
+			call(layout, layoutSetFontCollection, e.collection(false), all)
+			call(layout, layoutSetFontFamilyName, uintptr(unsafe.Pointer(&name[0])), all)
+		}
+		runs := e.drawLayoutRuns(layout)
+		if len(runs) != 1 || len(runs[0].glyphs) != 1 || runs[0].glyphs[0] == 0 {
+			return nil, 0
+		}
+		fn(runs[0].face)
+		return e.fontOf(runs[0].face, runs[0].size, false, false), runs[0].glyphs[0]
+	}
+	var name []uint16
+	font, id := shaped(nil, func(face uintptr) {
+		var font, family, names uintptr
+		if failed(call(e.collection(false), collectionGetFontFromFace, face, uintptr(unsafe.Pointer(&font)))) {
+			return // of the app's fonts
+		}
+		defer release(font)
+		if failed(call(font, fontGetFontFamily, uintptr(unsafe.Pointer(&family)))) {
+			return
+		}
+		defer release(family)
+		if failed(call(family, familyGetFamilyNames, uintptr(unsafe.Pointer(&names)))) {
+			return
+		}
+		defer release(names)
+		if s := englishName(names); s != "" {
+			name = utf16z(s)
+		}
+	})
+	if font == nil || name == nil {
+		return nil
+	}
+	if named, id2 := shaped(name, func(uintptr) {}); named != font || id2 != id {
+		return nil
+	}
+	return name
 }
 
 // weightAxes gives the runes that a variable font draws at a weight none
@@ -2329,6 +2456,7 @@ func (e *dwrite) register(data []byte, family string) error {
 	}
 	// Lists may draw with the app's fonts now.
 	clear(e.picks)
+	clear(e.hanFamilies)
 	if family != "" {
 		e.aliases[strings.ToLower(family)] = alias
 		// Listed under the name the app gave it, which is the one it uses.
