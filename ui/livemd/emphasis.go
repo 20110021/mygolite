@@ -467,7 +467,7 @@ func (d *Document) restyle(edits []edit, join bool) {
 	if len(edits) == 0 {
 		return
 	}
-	src := d.parsed().Source()
+	src := d.written()
 	from, to := edits[0].start, edits[len(edits)-1].end
 	var b strings.Builder
 	at := from
@@ -527,7 +527,7 @@ func (ed *editor) typing() looks {
 	d := ed.doc
 	p := d.text.paraAt(d.caret)
 	s, at := d.text.line(p)
-	return readLine(d.parsed(), s, at).typing(d.caret - d.text.paraStart(p))
+	return d.read(s, at).typing(d.caret - d.text.paraStart(p))
 }
 
 // typeAs has what is typed at the caret next read as l.
@@ -615,6 +615,9 @@ func (ed *editor) write(a, z int, s string, typing bool) {
 // runeAfterMarks returns the place after the marks that close emphasis at
 // rune i, or i.
 func (d *Document) runeAfterMarks(i int) int {
+	if d.plain {
+		return i
+	}
 	md := d.parsed()
 	at := d.text.byteOf(i)
 	out := at
@@ -633,6 +636,9 @@ func (d *Document) runeAfterMarks(i int) int {
 // runeBeforeMarks returns the place before the marks that open emphasis at
 // rune i, or i.
 func (d *Document) runeBeforeMarks(i int) int {
+	if d.plain {
+		return i
+	}
 	md := d.parsed()
 	at := d.text.byteOf(i)
 	out := at
@@ -651,6 +657,9 @@ func (d *Document) runeBeforeMarks(i int) int {
 // withMarks returns the runes from a to z, with the marks of the emphasis
 // that is left without text once they are deleted, and whether there is any.
 func (d *Document) withMarks(a, z int) (int, int, bool) {
+	if d.plain {
+		return a, z, false
+	}
 	md := d.parsed()
 	at, end := d.text.byteOf(a), d.text.byteOf(z)
 	from, to := at, end

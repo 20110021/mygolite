@@ -35,7 +35,13 @@ func (d *Document) Count(start, end int) Count {
 	start, end = max(0, min(start, end, n)), max(0, min(max(start, end), n))
 	k := countKey{d.version, start, end}
 	if d.countedOf != k {
-		d.countedOf, d.counted = k, countRange(d.parsed(), d.text.byteOf(start), d.text.byteOf(end))
+		a, z := d.text.byteOf(start), d.text.byteOf(end)
+		if d.plain {
+			d.counted = countPlain(d.text, a, z)
+		} else {
+			d.counted = countRange(d.parsed(), a, z)
+		}
+		d.countedOf = k
 	}
 	return d.counted
 }

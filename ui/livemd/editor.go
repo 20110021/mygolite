@@ -61,7 +61,7 @@ type Options struct {
 	ImageDirFunc   func() string
 	ImageErrorFunc func(error) string
 	// OnImages, if set, takes the images the user pastes, or drops between
-	// two lines.
+	// two lines, unless the document is plain text.
 	OnImages func(Images)
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.

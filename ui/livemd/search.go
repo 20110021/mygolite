@@ -275,7 +275,7 @@ func (ed *editor) matchHidden() (int, bool) {
 	line, start := ed.text.line(p)
 	in := a - ed.text.paraStart(p)
 	from := 0
-	info := readLine(ed.doc.parsed(), line, start)
+	info := ed.doc.read(line, start)
 	if info.image && ed.opts.ImageDirFunc != nil || info.code.fence() || info.table != noTable {
 		return ed.text.byteOf(a), true
 	}

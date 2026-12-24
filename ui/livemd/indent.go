@@ -296,7 +296,7 @@ func (ed *editor) unnest(md *parser.Document, items []int) []edit {
 // apply makes edits, in order in the source, a step of undo, or part of the
 // last one; the selection stays with its text.
 func (ed *editor) apply(edits []edit, join bool) {
-	src := ed.doc.parsed().Source()
+	src := ed.doc.written()
 	start, end := edits[0].start, edits[len(edits)-1].end
 	var b strings.Builder
 	at := start
@@ -333,7 +333,7 @@ func (ed *editor) apply(edits []edit, join bool) {
 // indent moves the items the selection is in a level in, or out, and
 // reports whether it is in any: one that has nowhere to go stays.
 func (ed *editor) indent(out bool) bool {
-	if ed.opts.ReadOnly {
+	if ed.opts.ReadOnly || ed.doc.plain {
 		return false
 	}
 	md := ed.doc.parsed()

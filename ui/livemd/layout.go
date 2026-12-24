@@ -229,7 +229,7 @@ func (ed *editor) read(lv *lineView, p int) {
 		return
 	}
 	s, at := ed.text.line(p)
-	info := readLine(ed.doc.parsed(), s, at)
+	info := ed.doc.read(s, at)
 	if lv.info != nil && lv.info.same(info) {
 		// It may have moved in the source.
 		lv.info.groups, lv.info.levels, lv.info.start, lv.info.block = info.groups, info.levels, info.start, info.block

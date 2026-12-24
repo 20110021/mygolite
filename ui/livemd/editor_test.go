@@ -14,10 +14,14 @@ import (
 
 func newTester(t testing.TB, src string, options ...Options) (*ui.Tester, *editor) {
 	t.Helper()
+	return testerOf(t, NewDocument(src), options...)
+}
+
+func testerOf(t testing.TB, doc *Document, options ...Options) (*ui.Tester, *editor) {
+	t.Helper()
 	var ed *editor
 	madeEditor = func(e *editor) { ed = e }
 	defer func() { madeEditor = nil }()
-	doc := NewDocument(src)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { Editor(doc, options...) })
 	}, 600, 400)

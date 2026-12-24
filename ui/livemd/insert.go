@@ -58,8 +58,9 @@ func (d *Document) now(p Place) Place {
 
 // InsertImages puts images of the addresses given, each on a line of its
 // own, at a place, as a step of undo, and the caret on the line after them.
+// Plain text takes none.
 func (d *Document) InsertImages(at Place, addresses ...string) {
-	if len(addresses) == 0 {
+	if len(addresses) == 0 || d.plain {
 		return
 	}
 	lines := make([]string, len(addresses))
@@ -156,7 +157,7 @@ func imageFiles(files []string) []string {
 // pasteImages gives the app the images on the clipboard, and reports
 // whether there are any: files, or an image without text.
 func (ed *editor) pasteImages() bool {
-	if ed.opts.OnImages == nil {
+	if ed.opts.OnImages == nil || ed.doc.plain {
 		return false
 	}
 	cb := ed.c.Clipboard()
@@ -181,7 +182,7 @@ func (ed *editor) pasteImages() bool {
 }
 
 // takeImages has the editor take images dragged from other apps, a line
-// showing between which lines they would go.
+// showing between which lines they would go, but for plain text.
 func (ed *editor) takeImages(el ui.Element) {
 	el.OnFileDragMove(func(at ui.Point) { ed.setGap(ed.gapAt(at)) })
 	el.OnFileDragOver(func(over bool) {
@@ -190,7 +191,7 @@ func (ed *editor) takeImages(el ui.Element) {
 			ed.setGap(-1)
 		}
 	})
-	el.OnFileDrop(func(files []string) {
+	drop := func(files []string) {
 		files = imageFiles(files)
 		if len(files) == 0 || ed.dropped < 0 {
 			return
@@ -202,7 +203,16 @@ func (ed *editor) takeImages(el ui.Element) {
 		}
 		el.Focus()
 		ed.opts.OnImages(Images{Files: files, Place: p})
-	})
+	}
+	take := func(plain bool) {
+		if plain {
+			el.OnFileDrop(nil)
+		} else {
+			el.OnFileDrop(drop)
+		}
+	}
+	take(ui.Untrack(ed.doc.Plain))
+	ui.Watch(ed.doc.Plain, func(plain, _ bool) { take(plain) })
 }
 
 // gapAt returns the line that what is dropped at p goes before, or how many

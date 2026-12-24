@@ -106,7 +106,7 @@ func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect) {
 // code returns how line p reads, and what it is to a code block.
 func (ed *editor) codeAt(p int) *lineInfo {
 	s, at := ed.text.line(p)
-	return readLine(ed.doc.parsed(), s, at)
+	return ed.doc.read(s, at)
 }
 
 // openFence returns the fence, with the spaces before it, that a line starting
@@ -132,7 +132,7 @@ func (ed *editor) closeCode() bool {
 	p := ed.text.paraAt(a)
 	s, at := ed.text.line(p)
 	fence := openFence(s)
-	if a != z || a != ed.text.paraStart(p)+ed.text.paraLen(p) || fence == "" {
+	if ed.doc.plain || a != z || a != ed.text.paraStart(p)+ed.text.paraLen(p) || fence == "" {
 		return false
 	}
 	md := ed.doc.parsed()

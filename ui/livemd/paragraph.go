@@ -77,7 +77,7 @@ func (r *lineReader) readParagraph() {
 		r.body = b.Kind == parser.Paragraph && b.Parent == 0 && b.End > r.start
 	}
 	if r.body {
-		r.indent = utf8.RuneCountInString(r.text) - utf8.RuneCountInString(strings.TrimLeft(r.text, " \t\u3000"))
+		r.indent = indentOf(r.text)
 	}
 }
 
@@ -124,7 +124,7 @@ func (ed *editor) typedRunes(info *lineInfo) int {
 // after it.
 func (ed *editor) pastIndent(p, i int) int {
 	s, at := ed.text.line(p)
-	return max(i, ed.text.paraStart(p)+ed.typedRunes(readLine(ed.doc.parsed(), s, at)))
+	return max(i, ed.text.paraStart(p)+ed.typedRunes(ed.doc.read(s, at)))
 }
 
 // indents reports whether s, what a line starts with, indents it, rather
@@ -177,7 +177,7 @@ func isMarker(s string) bool {
 // it, and reports whether it did.
 func (ed *editor) unindented(s string) bool {
 	a, z := ed.selection()
-	if ed.doc.indent != IndentTyped || a != z || s != " " && s != "`" {
+	if ed.doc.plain || ed.doc.indent != IndentTyped || a != z || s != " " && s != "`" {
 		return false
 	}
 	ps := ed.text.paraStart(ed.caretPara())
@@ -190,7 +190,7 @@ func (ed *editor) unindented(s string) bool {
 		return false
 	}
 	line, at := ed.text.line(ed.caretPara())
-	if !readLine(ed.doc.parsed(), line, at).body {
+	if !ed.doc.read(line, at).body {
 		return false
 	}
 	ed.replace(ps, a, m+s, false)
@@ -202,7 +202,7 @@ func (ed *editor) unindented(s string) bool {
 func (ed *editor) unindent() bool {
 	p := ed.caretPara()
 	s, at := ed.text.line(p)
-	n := ed.typedRunes(readLine(ed.doc.parsed(), s, at))
+	n := ed.typedRunes(ed.doc.read(s, at))
 	ps := ed.text.paraStart(p)
 	if n == 0 || ed.caret != ps+n {
 		return false
@@ -221,7 +221,7 @@ func (ed *editor) joinNext() bool {
 		return false
 	}
 	s, at := ed.text.line(p + 1)
-	n := ed.typedRunes(readLine(ed.doc.parsed(), s, at))
+	n := ed.typedRunes(ed.doc.read(s, at))
 	if n == 0 {
 		return false
 	}
@@ -237,7 +237,6 @@ func (ed *editor) indentParagraphs(out bool) bool {
 	if ed.opts.ReadOnly || in == IndentNone || in == IndentAuto && out {
 		return false
 	}
-	md := ed.doc.parsed()
 	a, z := ed.selection()
 	from, to := ed.text.paraAt(a), ed.text.paraAt(z)
 	if to > from && z == ed.text.paraStart(to) {
@@ -247,7 +246,7 @@ func (ed *editor) indentParagraphs(out bool) bool {
 	var edits []edit
 	for p := from; p <= to; p++ {
 		s, at := ed.text.line(p)
-		info := readLine(md, s, at)
+		info := ed.doc.read(s, at)
 		if !info.body {
 			continue
 		}
@@ -285,7 +284,6 @@ func (ed *editor) indentParagraphs(out bool) bool {
 func (d *Document) TidyIndents() (paragraphs int, changed bool) {
 	d.lock()
 	defer d.unlock()
-	md := d.parsed()
 	a, z := min(d.anchor, d.caret), max(d.anchor, d.caret)
 	from, to := 0, d.text.ParagraphCount()-1
 	if a < z {
@@ -307,7 +305,7 @@ func (d *Document) TidyIndents() (paragraphs int, changed bool) {
 		if s == "" || !strings.ContainsRune(" \t\u3000", firstRune(s)) {
 			continue
 		}
-		info := readLine(md, s, at)
+		info := d.read(s, at)
 		if !info.body || info.indent == 0 {
 			continue
 		}
@@ -316,7 +314,7 @@ func (d *Document) TidyIndents() (paragraphs int, changed bool) {
 		if blank && (a < z || p != d.text.paraAt(d.caret)) {
 			to = "" // but where the caret is, the indent is to write after
 		}
-		if in != to && (blank || to != "" || staysText(s[len(in):], d.extensions())) {
+		if in != to && (blank || to != "" || d.plain || staysText(s[len(in):], d.extensions())) {
 			lines = append(lines, tidied{edit{at, at + len(in), to}, blank})
 		}
 	}
@@ -329,10 +327,13 @@ func (d *Document) TidyIndents() (paragraphs int, changed bool) {
 		if len(edits) == 0 {
 			return 0, false
 		}
+		if d.plain {
+			break
+		}
 		// Whether they are paragraphs still, all of them together: two
 		// lines may be a table.
 		after := parser.New(d.extensions())
-		after.Set(edited(md.Source(), edits))
+		after.Set(edited(d.written(), edits))
 		kept, moved := lines[:0:0], 0
 		for _, l := range lines {
 			at := l.start + moved

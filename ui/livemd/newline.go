@@ -77,8 +77,7 @@ func (ed *editor) newline() {
 	p := ed.text.paraAt(a)
 	s, at := ed.text.line(p)
 	ps := ed.text.paraStart(p)
-	md := ed.doc.parsed()
-	info := readLine(md, s, at)
+	info := ed.doc.read(s, at)
 	n := info.lead()
 	if ed.closeCode() || ed.codeNewline() || ed.newParagraph(info, p) {
 		return
@@ -89,7 +88,7 @@ func (ed *editor) newline() {
 	}
 	k := len(info.levels) - 1
 	last := info.levels[k]
-	plain := isCode(md, at, at+len(s))
+	plain := isCode(ed.doc.parsed(), at, at+len(s))
 	next := last.starts && !last.quote && !plain // an item to go on from
 	box := 0
 	if next {
@@ -186,7 +185,7 @@ func (ed *editor) unmark() bool {
 	p := ed.caretPara()
 	s, at := ed.text.line(p)
 	ps := ed.text.paraStart(p)
-	info := readLine(ed.doc.parsed(), s, at)
+	info := ed.doc.read(s, at)
 	n := info.lead()
 	if n == 0 || ed.caret != ps+n {
 		return false

@@ -31,8 +31,9 @@ type Document struct {
 	// an input method's commit joins the deletion of the selection its
 	// composition replaced.
 	join bool
-	// indent is how its paragraphs start.
+	// indent is how its paragraphs start, and plain says it is no Markdown.
 	indent Indent
+	plain  bool
 	// log is what changed since the versions the editor and the parser
 	// last saw.
 	log []change

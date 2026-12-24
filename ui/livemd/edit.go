@@ -160,8 +160,10 @@ func (ed *editor) canCommand(name string) bool {
 	switch name {
 	case "cut", "delete":
 		return ed.anchor != ed.caret
-	case "paste", "pasteAndMatchStyle", "bold", "italic":
+	case "paste", "pasteAndMatchStyle":
 		return true
+	case "bold", "italic":
+		return !ed.doc.plain
 	case "undo":
 		return ed.compose != "" || len(ed.doc.undo) > 0
 	case "redo":

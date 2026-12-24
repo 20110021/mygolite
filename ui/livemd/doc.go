@@ -4,7 +4,8 @@
 //
 // The document is the source itself, never a model converted from it: what
 // the user did not type stays as it was, byte for byte, and Document.Text
-// is what a file holds.
+// is what a file holds. A document may be plain text instead, without any
+// Markdown (Document.SetPlain).
 //
 //	doc := livemd.NewDocument(src)
 //	livemd.Editor(doc, livemd.Options{MaxWidth: 680}).Style(s.Grow(1))
