@@ -25,6 +25,18 @@ func (el Element) OnFileDrop(fn func(files []string)) Element {
 	return el
 }
 
+// TakesFiles has the element take only the files dragged from other apps
+// whose paths fn is true for, by their names say, as it is asked often: the
+// others go to the elements around it, and to the window only if no element
+// takes any. The paths are known before the drop as transfer.Offer's Files
+// are; until they are, the element takes the drag.
+func (el Element) TakesFiles(fn func(path string) bool) Element {
+	if t := el.dropTarget(); t != nil {
+		t.wants = fn
+	}
+	return el
+}
+
 // OnFileDragOver runs fn with true as files dragged from another app come
 // over the element, which takes them (OnFileDrop), and with false as they
 // leave it, or are dropped, for showing it would take them.
@@ -149,8 +161,10 @@ type drops struct {
 	// inAt is where files or data from another app are dragged (filesIn
 	// says files), and scrolling cancels the step of the container they
 	// scroll near an edge of.
-	inAt      Point
-	filesIn   bool
+	inAt    Point
+	filesIn bool
+	// inFiles are the files, once they are known.
+	inFiles   []string
 	scrolling func()
 	// fileAt is where files were last told to be over fileOver.
 	fileAt Point
@@ -163,6 +177,7 @@ type drops struct {
 type dropRecord struct {
 	gen      uint32
 	files    func([]string)
+	wants    func(string) bool // which of them, nil for all
 	fileOver func(bool)
 	fileMove func(Point)
 	data     *transfer.DropOptions
@@ -247,10 +262,16 @@ func (e *engine) drops() *drops {
 	e.drop = d
 	e.on(platform.FileDragOver, func(ev platform.SurfaceEvent) bool {
 		p := evPoint(ev)
+		d.inFiles = ev.Files
 		d.edge(p, true)
 		return d.fileDrag(p)
 	})
-	e.on(platform.FileDragLeave, func(platform.SurfaceEvent) bool { d.stopEdge(); d.setFileOver(0); return false })
+	e.on(platform.FileDragLeave, func(platform.SurfaceEvent) bool {
+		d.stopEdge()
+		d.inFiles = nil
+		d.setFileOver(0)
+		return false
+	})
 	e.on(platform.FileDrop, func(ev platform.SurfaceEvent) bool { d.stopEdge(); return d.fileDrop(ev) })
 	e.on(platform.DataDragOver, func(ev platform.SurfaceEvent) bool {
 		d.edge(evPoint(ev), false)
@@ -355,10 +376,20 @@ func (d *drops) at(p Point, ok func(*dropRecord) bool) (nodeID, *dropRecord) {
 	return 0, nil
 }
 
+// takesFiles reports whether r takes any of files dropped, which are not
+// known yet if there are none.
+func (d *drops) takesFiles(r *dropRecord, files []string) (takes bool) {
+	if r.files == nil || r.wants == nil || len(files) == 0 {
+		return r.files != nil
+	}
+	d.e.handle(func() { takes = slices.ContainsFunc(files, r.wants) })
+	return takes
+}
+
 // fileDrag follows files dragged over p, and reports whether an element
 // takes them there.
 func (d *drops) fileDrag(p Point) bool {
-	id, r := d.at(p, func(r *dropRecord) bool { return r.files != nil })
+	id, r := d.at(p, func(r *dropRecord) bool { return d.takesFiles(r, d.inFiles) })
 	entered := id != d.fileOver
 	d.setFileOver(id)
 	if r != nil && r.fileMove != nil && (entered || p != d.fileAt) {
@@ -382,17 +413,41 @@ func (d *drops) setFileOver(id nodeID) {
 	}
 }
 
-// fileDrop drops files at the event's point, and reports whether an
-// element took them.
+// fileDrop drops files at the event's point, each on the innermost element
+// that takes it, and reports whether one took any.
 func (d *drops) fileDrop(ev platform.SurfaceEvent) bool {
+	d.inFiles = nil
 	d.setFileOver(0)
-	_, r := d.at(evPoint(ev), func(r *dropRecord) bool { return r.files != nil })
-	if r == nil || len(ev.Files) == 0 {
-		return false
+	type drop struct {
+		on    func([]string)
+		files []string
 	}
-	files := slices.Clone(ev.Files)
-	d.e.handle(func() { r.files(files) })
-	return true
+	var all []drop
+	rest := slices.Clone(ev.Files)
+	d.at(evPoint(ev), func(r *dropRecord) bool {
+		if len(rest) == 0 || !d.takesFiles(r, rest) {
+			return false
+		}
+		files, others := rest, []string(nil)
+		if r.wants != nil {
+			files = nil
+			d.e.handle(func() {
+				for _, f := range rest {
+					if r.wants(f) {
+						files = append(files, f)
+					} else {
+						others = append(others, f)
+					}
+				}
+			})
+		}
+		all, rest = append(all, drop{r.files, files}), others
+		return len(rest) == 0
+	})
+	for _, t := range all {
+		d.e.handle(func() { t.on(t.files) })
+	}
+	return len(all) > 0
 }
 
 // valueOperation returns the operation r accepts for v with offer, and

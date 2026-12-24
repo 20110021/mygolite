@@ -231,6 +231,23 @@ func TestDataDragPreservesRawNativeFilePaths(t *testing.T) {
 	}
 }
 
+// The files the system names before the drop choose the element that takes
+// them, and refuse a drag none takes.
+func TestFilesOfADragAreKnown(t *testing.T) {
+	_, _, s := contentWindow(t, func() {
+		ui.Box().Style(style.Width(100), style.Height(100)).OnFileDrop(func([]string) {}).
+			TakesFiles(func(path string) bool { return filepath.Ext(path) == ".md" })
+	})
+	for file, want := range map[string]transfer.Operation{"/a.md": transfer.Copy, "/a.pdf": transfer.None} {
+		onMain(func() {
+			d := &platform.DataDragEvent{Offer: transfer.Offer{Formats: []transfer.Format{transfer.FileList}, Operations: transfer.Copy, Files: []string{file}}, HasFiles: true}
+			if took := s.Send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: 20, Y: 20, Drag: d}); took != (want != transfer.None) || d.Operation != want {
+				t.Errorf("%s over it: taken %v, as %v", file, took, d.Operation)
+			}
+		})
+	}
+}
+
 func TestDataDragLocalOperationsAndRefusal(t *testing.T) {
 	type fileDrag string
 	path := filepath.Join(t.TempDir(), "doc.txt")

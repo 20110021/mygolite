@@ -265,7 +265,7 @@ func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
 				if d.Operation == transfer.None {
 					return false
 				}
-				fileEvent := platform.SurfaceEvent{Kind: platform.FileDragOver, X: ev.X, Y: ev.Y}
+				fileEvent := platform.SurfaceEvent{Kind: platform.FileDragOver, X: ev.X, Y: ev.Y, Files: d.Offer.Files}
 				if ev.Kind == platform.DataDrop {
 					fileEvent.Kind = platform.FileDrop
 					paths := ev.Files

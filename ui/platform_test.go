@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -231,6 +232,57 @@ func TestContentCorners(t *testing.T) {
 	img = tt.Image()
 	if c := at(0, 0); c[3] != 255 {
 		t.Errorf("square again, the corner is %v", c)
+	}
+}
+
+// Of files dropped, each goes to the innermost element that takes it.
+func TestTakesFiles(t *testing.T) {
+	var in, out []string
+	inside, moves := false, 0
+	ends := func(with string) func(string) bool {
+		return func(path string) bool { return strings.HasSuffix(path, with) }
+	}
+	drops := 0
+	tt := NewTester(func() {
+		Column().Style(fill).TakesFiles(ends(".md")).OnFileDrop(func(files []string) { out = append(out, files...); drops++ }).Children(func() {
+			Box().Style(style.Width(200), style.Height(100)).TakesFiles(ends(".png")).
+				OnFileDrop(func(files []string) { in = append(in, files...); drops++ }).
+				OnFileDragOver(func(o bool) { inside = o }).
+				OnFileDragMove(func(Point) { moves++ })
+		})
+	}, 300, 300)
+	at, beside := Point{50, 50}, Point{50, 150}
+	for _, c := range []struct {
+		at     Point
+		files  []string
+		takes  bool
+		inside bool
+	}{
+		{at, []string{"/a.png"}, true, true},
+		{at, []string{"/a.md"}, true, false},
+		{at, []string{"/a.md", "/a.png"}, true, true},
+		{at, []string{"/a.pdf"}, false, false},
+		{at, nil, true, true}, // not known yet
+		{beside, []string{"/a.png"}, false, false},
+		{beside, []string{"/a.png", "/a.md"}, true, false},
+	} {
+		moves = 0
+		if got := tt.DragFiles(c.at, c.files...); got != c.takes || inside != c.inside || moves > 0 != c.inside {
+			t.Errorf("%q at %v: taken %v, inside %v, told of %d moves", c.files, c.at, got, inside, moves)
+		}
+		tt.DragFilesOut()
+		if inside {
+			t.Error("files that left are still over it")
+		}
+	}
+	if !tt.DropFiles(at, "/1.md", "/2.png", "/3.pdf", "/4.md", "/5.png") || inside {
+		t.Error("nothing takes the files")
+	}
+	if !slices.Equal(in, []string{"/2.png", "/5.png"}) || !slices.Equal(out, []string{"/1.md", "/4.md"}) || drops != 2 {
+		t.Errorf("inside %q, around it %q, in %d drops", in, out, drops)
+	}
+	if tt.DropFiles(at, "/3.pdf") || tt.DropFiles(beside, "/2.png") || drops != 2 {
+		t.Error("a drop of other files is taken")
 	}
 }
 

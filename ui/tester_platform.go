@@ -143,9 +143,10 @@ func (t *Tester) SurfaceScrollsAt(p Point, dy float32) bool {
 }
 
 // DragFiles drags files from another app over p without dropping them,
-// as from Finder, and reports whether an element there takes them.
-func (t *Tester) DragFiles(p Point) bool {
-	return t.send(platform.SurfaceEvent{Kind: platform.FileDragOver, X: float64(p.X), Y: float64(p.Y)})
+// as from Finder, and reports whether an element there takes them. Without
+// paths they are not known before the drop.
+func (t *Tester) DragFiles(p Point, paths ...string) bool {
+	return t.send(platform.SurfaceEvent{Kind: platform.FileDragOver, X: float64(p.X), Y: float64(p.Y), Files: paths})
 }
 
 // DragFilesOut drags the files DragFiles dragged over the window out of
@@ -155,7 +156,7 @@ func (t *Tester) DragFilesOut() { t.send(platform.SurfaceEvent{Kind: platform.Fi
 // DropFiles drops files dragged from another app at p, and reports
 // whether an element took them (OnFileDrop).
 func (t *Tester) DropFiles(p Point, paths ...string) bool {
-	t.DragFiles(p)
+	t.DragFiles(p, paths...)
 	return t.send(platform.SurfaceEvent{Kind: platform.FileDrop, X: float64(p.X), Y: float64(p.Y), Files: paths})
 }
 
