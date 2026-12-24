@@ -1,6 +1,7 @@
 package livemd
 
 import (
+	"github.com/egoist/mygo/internal/l10n"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/rope"
 	"github.com/egoist/mygo/internal/text"
@@ -38,7 +39,7 @@ func (ed *editor) press(ev ui.PointerEvent) {
 	ed.sync()
 	ed.commitCompose()
 	p := ed.at(ev)
-	if ev.Mods == 0 && ed.pressBox(p) {
+	if ev.Mods == 0 && ed.pressBox(p) || ev.Mods == ui.Cmd && ed.pressLink(p) {
 		return
 	}
 	i, aff := ed.hit(p)
@@ -73,6 +74,10 @@ func (ed *editor) menuPress(p ui.Point) {
 	}
 	if !ed.el.Focused() {
 		ed.el.Focus()
+	}
+	ed.onMenu = ""
+	if l, ok := ed.linkAt(p); ok {
+		ed.onMenu = l.dest
 	}
 	// Not on the scroll bar, right of the rows.
 	for _, lv := range ed.rows {
@@ -128,7 +133,13 @@ func (ed *editor) dragTo(p ui.Point) {
 }
 
 // release ends a drag: the marks at the caret show.
-func (ed *editor) release(ui.PointerEvent) {
+func (ed *editor) release(ev ui.PointerEvent) {
+	if to := ed.pressed; to != "" {
+		ed.pressed = ""
+		if l, ok := ed.linkAt(ed.at(ev)); ok && l.dest == to && ev.Kind == ui.PointerRelease {
+			ed.opts.OnLink(to)
+		}
+	}
 	if ed.dragging {
 		ed.stopDrag()
 		ed.reveal = true
@@ -149,29 +160,37 @@ func (ed *editor) runeAt(i int) rune {
 }
 
 // nextWord returns the end of the word after i; prevWord the start of the
-// word before it.
+// word before it. The marks of links that do not show are not among them.
 func (ed *editor) nextWord(i int) int {
 	n, word, prev := ed.text.Len(), false, rune(0)
-	for ; i < n; i++ {
-		r := ed.runeAt(i)
-		if word && text.WordBoundary(prev, r) {
-			break
+	for {
+		i = ed.pastLink(i, 1)
+		at := ed.intoLink(i, 1)
+		if at >= n {
+			return i
 		}
-		word, prev = word || text.IsWordRune(r), r
+		r := ed.runeAt(at)
+		if word && text.WordBoundary(prev, r) {
+			return i
+		}
+		word, prev, i = word || text.IsWordRune(r), r, at+1
 	}
-	return i
 }
 
 func (ed *editor) prevWord(i int) int {
 	word, next := false, rune(0)
-	for ; i > 0; i-- {
-		r := ed.runeAt(i - 1)
-		if word && text.WordBoundary(r, next) {
-			break
+	for {
+		i = ed.pastLink(i, -1)
+		at := ed.intoLink(i, -1)
+		if at <= 0 {
+			return i
 		}
-		word, next = word || text.IsWordRune(r), r
+		r := ed.runeAt(at - 1)
+		if word && text.WordBoundary(r, next) {
+			return i
+		}
+		word, next, i = word || text.IsWordRune(r), r, at-1
 	}
-	return i
 }
 
 // wordAt returns the word, or the run of other runes, around i, within its
@@ -207,6 +226,9 @@ func (ed *editor) wordAt(i int) (int, int) {
 // visual returns the caret one grapheme left (dir < 0) or right on
 // screen, and to the next line at the edge of one.
 func (ed *editor) visual(dir int) (int, text.Affinity) {
+	if in := ed.intoLink(ed.caret, dir); in != ed.caret {
+		return in, ed.affinity // into the link beside it, which then opens
+	}
 	i := ed.caretPara()
 	ps := ed.text.paraStart(i)
 	lv := ed.view(i, ed.layWidth())
@@ -561,17 +583,18 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			ed.deleteRange(a, z, false)
 		case mac && m == ui.Super:
 			s, _ := ed.lineEdges()
-			ed.deleteRange(s, ed.caret, false)
+			ed.deleteTo(s, false)
 		case word:
-			ed.deleteRange(ed.prevWord(ed.caret), ed.caret, false)
+			ed.deleteTo(ed.prevWord(ed.caret), false)
 		case m != 0:
 			return false
 		case ed.unbox() || ed.unmark() || ed.unindent():
-		case ed.caret > ps && text.IsCombiningMark(ed.runeAt(ed.caret-1)):
-			ed.deleteRange(ed.caret-1, ed.caret, true)
+		case ed.caret > ps && text.IsCombiningMark(ed.runeAt(ed.intoLink(ed.caret, -1)-1)):
+			ed.deleteTo(ed.intoLink(ed.caret, -1)-1, true)
 		case ed.caret > 0:
-			to, _ := ed.visualFrom(ed.caret, -1)
-			ed.deleteRange(min(to, ed.caret-1), ed.caret, true)
+			at := ed.intoLink(ed.caret, -1)
+			to, _ := ed.visualFrom(at, -1)
+			ed.deleteTo(min(to, at-1), true)
 		}
 		return true
 	case ui.KeyDelete:
@@ -581,13 +604,14 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		case a != z:
 			ed.deleteRange(a, z, false)
 		case word:
-			ed.deleteRange(ed.caret, ed.nextWord(ed.caret), false)
+			ed.deleteTo(ed.nextWord(ed.caret), false)
 		case m != 0:
 			return false
 		case ed.joinNext():
 		case ed.caret < n:
-			to, _ := ed.visualFrom(ed.caret, 1)
-			ed.deleteRange(ed.caret, max(to, ed.caret+1), false)
+			at := ed.intoLink(ed.caret, 1)
+			to, _ := ed.visualFrom(at, 1)
+			ed.deleteTo(max(to, at+1), false)
 		}
 		return true
 	case ui.KeyEnter:
@@ -653,9 +677,14 @@ func (ed *editor) visualFrom(i, dir int) (int, bool) {
 func (ed *editor) menu(m *ui.Menu) {
 	a, z := ed.selection()
 	ro := ed.readOnly
-	m.Item("Cut").Shortcut(ui.Cmd, ui.KeyX).Disabled(ro || a == z).OnClick(func() { ed.editCommand("cut") })
-	m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).Disabled(a == z).OnClick(func() { ed.editCommand("copy") })
-	m.Item("Paste").Shortcut(ui.Cmd, ui.KeyV).Disabled(ro).OnClick(func() { ed.editCommand("paste") })
+	if to := ed.onMenu; to != "" && ed.opts.LinkMenu != nil {
+		ed.onMenu = ""
+		ed.opts.LinkMenu(m, to)
+		m.Separator()
+	}
+	m.Item(l10n.Cut()).Shortcut(ui.Cmd, ui.KeyX).Disabled(ro || a == z).OnClick(func() { ed.editCommand("cut") })
+	m.Item(l10n.Copy()).Shortcut(ui.Cmd, ui.KeyC).Disabled(a == z).OnClick(func() { ed.editCommand("copy") })
+	m.Item(l10n.Paste()).Shortcut(ui.Cmd, ui.KeyV).Disabled(ro).OnClick(func() { ed.editCommand("paste") })
 	m.Separator()
-	m.Item("Select All").Shortcut(ui.Cmd, ui.KeyA).OnClick(func() { ed.editCommand("selectAll") })
+	m.Item(l10n.SelectAll()).Shortcut(ui.Cmd, ui.KeyA).OnClick(func() { ed.editCommand("selectAll") })
 }

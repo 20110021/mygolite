@@ -226,6 +226,13 @@ func (d *Document) replace(start, end int, s string, typing bool) {
 	d.lastEdit = now
 }
 
+// replaceAt is replace that leaves the caret at rune at.
+func (d *Document) replaceAt(start, end int, s string, at int, typing bool) {
+	d.replace(start, end, s, typing)
+	d.anchor, d.caret = at, at
+	d.undo[len(d.undo)-1].selAfter = [2]int{at, at}
+}
+
 // changed notes that the runes from start to oldEnd became those from start
 // to newEnd.
 func (d *Document) changed(start, oldEnd, newEnd int) {

@@ -17,6 +17,7 @@ const (
 	emphasis
 	code
 	struck
+	linked
 )
 
 // role is what a piece of a line is to Markdown.
@@ -29,6 +30,10 @@ const (
 	opening
 	closing
 	prefix
+	// entering and leaving marks are those a link starts and ends with.
+	// They show only while the caret is within it (link.go).
+	entering
+	leaving
 	// faint marks always show, as the line under a setext heading.
 	faint
 	// lead marks start a line of a quote or a list (lead.go).
@@ -52,6 +57,12 @@ type segment struct {
 // span is a range of bytes of the source.
 type span struct{ start, end int }
 
+// group is where a construct with marks is, and whether it is a link.
+type group struct {
+	span
+	link bool
+}
+
 func (s span) touches(at int) bool { return at >= s.start && at <= s.end }
 
 // lineInfo is how a line of the source reads.
@@ -63,8 +74,8 @@ type lineInfo struct {
 	segments []segment
 	// groups are where the constructs with marks in the line are. Marks
 	// of constructs in one another are of the outermost's, so that they
-	// show together.
-	groups []span
+	// show together, but for a link's.
+	groups []group
 	// levels are the quotes and the items the line is in, from the
 	// outermost, and start the byte of the source it starts at.
 	levels []level
@@ -75,6 +86,8 @@ type lineInfo struct {
 	indent int
 	// raw says it is the source that shows (sourceview.go).
 	raw bool
+	// links are those with text in the line.
+	links []link
 	// task is the check box of the item whose marker the line starts with,
 	// and box where its runes end, after the lead's (task.go).
 	task parser.Task
@@ -96,7 +109,7 @@ type lineInfo struct {
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.rule == o.rule && l.task == o.task && l.box == o.box && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.rule == o.rule && l.task == o.task && l.box == o.box && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) && slices.Equal(l.links, o.links) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -266,7 +279,7 @@ func (r *lineReader) mark(start, end int, chars string, look, outer looks, ro ro
 }
 
 func (r *lineReader) addGroup(start, end int) int {
-	r.groups = append(r.groups, span{start, end})
+	r.groups = append(r.groups, group{span: span{start, end}})
 	return len(r.groups) - 1
 }
 
@@ -331,6 +344,9 @@ func (r *lineReader) readRange(in []parser.Inline, from, to int, look looks, gro
 				n = e - len(strings.TrimRight(r.text[:e], "`"))
 			}
 		default:
+			if r.readLink(in, i, look, group) {
+				continue
+			}
 			r.put(x.Start, look, content, 0)
 			r.readRange(in, i+1, x.Next, look, group)
 			r.put(x.End, look, content, 0)
@@ -351,12 +367,14 @@ func (r *lineReader) readRange(in []parser.Inline, from, to int, look looks, gro
 // edge of two at most, and on a heading's line.
 type revealed [3]int
 
-// reveal returns the groups touched by the caret, at byte at of the source.
-func (l *lineInfo) reveal(at int) revealed {
+// reveal returns the groups touched by the caret, at byte at of the source,
+// and the links it is within; wrote says that the user has just typed what is
+// before it.
+func (l *lineInfo) reveal(at int, wrote bool) revealed {
 	out := revealed{-1, -1, -1}
 	n := 0
 	for i, g := range l.groups {
-		if n < len(out) && g.touches(at) {
+		if n < len(out) && g.touches(at) && (!g.link || at > g.start && (at < g.end || wrote)) {
 			out[n] = i
 			n++
 		}
@@ -369,7 +387,7 @@ func (r revealed) has(group int) bool { return r[0] == group || r[1] == group ||
 // hides reports whether s does not show, with the marks of shown showing.
 func (s segment) hides(shown revealed) bool {
 	switch s.role {
-	case opening, closing, prefix:
+	case opening, closing, prefix, entering, leaving:
 		return !shown.has(s.group)
 	}
 	return s.role == never
@@ -378,6 +396,9 @@ func (s segment) hides(shown revealed) bool {
 // typing returns the segment of the line whose look text put at rune i
 // takes: that before it, or what is around a construct it ends.
 func (l *lineInfo) typing(i int) looks {
+	if i == 0 && len(l.segments) > 0 && l.segments[0].role == entering {
+		return 0
+	}
 	for _, s := range l.segments {
 		if i <= s.end {
 			return s.look // a closing mark's is that around it

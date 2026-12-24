@@ -43,6 +43,7 @@ type tableCell struct {
 	start    int
 	text     string
 	segments []segment
+	links    []link // their runes the line's
 }
 
 // readTable notes what the line is to a table, and its cells, if it is in
@@ -91,6 +92,7 @@ func (r *lineReader) readTable() bool {
 		}
 		r.put(c.Start, 0, faint, 0)
 		r.cells = append(r.cells, readCell(r.md, k, utf8.RuneCountInString(r.text[:c.Start-r.start])))
+		r.links = append(r.links, r.cells[len(r.cells)-1].links...)
 		r.put(c.End, 0, content, 0)
 	}
 	if strings.Trim(r.text[r.at:], "| \t\r") != "" {
@@ -107,7 +109,11 @@ func readCell(md *parser.Document, i, start int) tableCell {
 	in := lineReader{md: md, end: b.End, lineInfo: &lineInfo{text: s, start: b.Start}}
 	in.readInlines(md.Inlines(i), 0, -1)
 	in.put(b.End, 0, content, 0)
-	return tableCell{start: start, text: s, segments: in.segments}
+	for k := range in.links {
+		in.links[k].start += start
+		in.links[k].end += start
+	}
+	return tableCell{start: start, text: s, segments: in.segments, links: in.links}
 }
 
 // cellText is a cell laid out, at (x, y) in its row.

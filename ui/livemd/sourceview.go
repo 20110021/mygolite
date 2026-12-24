@@ -19,7 +19,7 @@ func sourceLine(info *lineInfo) *lineInfo {
 	for _, s := range info.segments {
 		s.look, s.group = 0, 0
 		switch s.role {
-		case opening, closing, prefix, faint, lead:
+		case opening, closing, prefix, entering, leaving, faint, lead:
 			s.role = written
 		}
 		if n := len(out.segments); n > 0 && out.segments[n-1].role == s.role {

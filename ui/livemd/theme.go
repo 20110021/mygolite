@@ -154,9 +154,9 @@ func (lk *look) run(l looks, level int, mark bool) (run, text.Span) {
 		sp.Family, sp.Size = lk.CodeFont, base.Size*lk.CodeSize
 		r.color, r.bg, r.radius = lk.Code, lk.CodeBackground, max(3, sp.Size/4)
 	}
-	r.strike = l&struck != 0
+	r.strike, r.under = l&struck != 0, l&linked != 0
 	if mark {
-		r.color, r.strike = lk.Mark, false
+		r.color, r.strike, r.under = lk.Mark, false, false
 	}
 	return r, sp
 }

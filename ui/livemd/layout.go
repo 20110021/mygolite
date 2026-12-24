@@ -88,10 +88,13 @@ type lineView struct {
 
 // hiddenRunes are runes from start to end of a line that do not show. A
 // place on screen between what they are between is before them, or after
-// them for those that start a line, as a heading's prefix.
+// them for those that start a line, as a heading's prefix, and those a link
+// ends with.
 type hiddenRunes struct {
 	start, end int
 	after      bool
+	role       role
+	link       bool // a link's, or of what is in one
 }
 
 // layKey is what a line's layout is made of.
@@ -183,7 +186,7 @@ func (lv *lineView) undisplay(d int) int {
 func (lv *lineView) undisplayLast(d int) int {
 	i := lv.undisplay(d)
 	for _, h := range lv.hidden {
-		if h.start == i {
+		if h.start == i && h.role != entering {
 			i = h.end
 		}
 	}
@@ -250,7 +253,7 @@ func (ed *editor) keyOf(lv *lineView, p int, width float32) layKey {
 		k.space = ed.cover.space
 	}
 	if ed.revealAt >= 0 {
-		k.revealed, k.lead = lv.info.reveal(ed.revealAt), lv.info.inLead(ed.revealAt)
+		k.revealed, k.lead = lv.info.reveal(ed.revealAt, ed.revealWrote), lv.info.inLead(ed.revealAt)
 	}
 	if k.info.image && ed.opts.ImageDirFunc != nil {
 		k.pic = ed.picture(k.info.dest)
@@ -343,7 +346,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		rest = rest[n:]
 		mark := s.role != content && s.role != written
 		if s.hides(k.revealed) {
-			lv.hidden = append(lv.hidden, hiddenRunes{at, s.end, s.role == prefix})
+			lv.hidden = append(lv.hidden, hiddenRunes{at, s.end, s.role == prefix || s.role == leaving, s.role, s.role != never && info.groups[s.group].link})
 			piece = ""
 		}
 		if composeAt > at && composeAt <= s.end {
@@ -354,6 +357,14 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 		}
 		add(piece, s.look, mark)
 		at = s.end
+	}
+
+	for i := len(lv.hidden) - 2; i >= 0; i-- {
+		// Marks that close in a link where it ends.
+		h, next := &lv.hidden[i], lv.hidden[i+1]
+		if h.link && h.role == closing && h.end == next.start && next.link && next.after {
+			h.after = true
+		}
 	}
 
 	ts := lk.styleOf(info)

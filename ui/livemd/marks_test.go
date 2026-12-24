@@ -2,6 +2,7 @@ package livemd
 
 import (
 	"math/rand/v2"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 )
 
 // render writes how the lines of src read with the marks hidden, and what
-// is strong, emphasized, struck and code between <s>, <e>, <d> and <c>.
+// is strong, emphasized, struck, code and links between <s>, <e>, <d>, <c> and <a>.
 func render(src string) string {
 	t := newSource(src)
 	md := parser.New(new(Document).extensions())
@@ -32,7 +33,7 @@ func render(src string) string {
 			for _, x := range []struct {
 				l looks
 				s string
-			}{{code, "c"}, {emphasis, "e"}, {strong, "s"}, {struck, "d"}} {
+			}{{code, "c"}, {emphasis, "e"}, {strong, "s"}, {struck, "d"}, {linked, "a"}} {
 				if seg.look&x.l != 0 {
 					piece = "<" + x.s + ">" + piece + "</" + x.s + ">"
 				}
@@ -70,7 +71,7 @@ func TestReadLine(t *testing.T) {
 		{"- **a**\n- # b", "- <s>a</s>\n- h"[:len("- <s>a</s>\n")] + "h:- b"},
 		{"> *a*\n> # b", "> <e>a</e>\nh:> b"},
 		{"| **a** | b |\n|---|---|\n| `c` | d |", "| **a** | b |\n|---|---|\n| `c` | d |"}, // its cells have the styles
-		{"[**a**](u) ~~*b*~~", "[<s>a</s>](u) <d><e>b</e></d>"},
+		{"[**a**](u) ~~*b*~~", "<a><s>a</s></a> <d><e>b</e></d>"},
 		{"他~~没有~~回头", "他<d>没有</d>回头"},
 		{"**~~a~~** ~~`b`~~", "<d><s>a</s></d> <d><c>b</c></d>"},
 		{"好~谢谢~再见 ~a~ ~~~b~~~", "好~谢谢~再见 ~a~ ~~~b~~~"}, // prose has one
@@ -79,6 +80,14 @@ func TestReadLine(t *testing.T) {
 		{"一\n\n---\n二\n\n* * *\n***", "一\n\n\n二\n\n\n"},
 		{"> ___\n- ***\n一\n---", "> \n- \nhh:一\n---"},
 		{"- [ ] 一\n- [x]  **二**\n- [ ] \n- [ ]\n1. [x] 三\n[ ] 四", "- 一\n- <s>二</s>\n- \n- [ ]\n1. [x] 三\n[ ] 四"},
+		{"见[说明](https://a.com/x)一节", "见<a>说明</a>一节"},
+		{"[a](b \"t\") [a][r] [r] [q]\n\n[r]: u", "<a>a</a> <a>a</a> <a>r</a> [q]\n\n[r]: u"},
+		{"看 https://a.com/x，<https://b.com>和a@b.com", "看 <a>https://a.com/x</a>，<a>https://b.com</a>和<a>a@b.com</a>"},
+		{"[](u) [a]() [ ](u) ![图](u)", "[](u) [a]() [ ](u) ![图](u)"}, // still being written, or no link
+		{"[![构建](b.svg)](u) [![](b.svg)](u)", "<a>构建</a> [![](b.svg)](u)"},
+		{"[一\n二](u)三", "<a>一</a>\n<a>二</a>三"},
+		{"**[a](u) b** [`c`](u)", "<a><s>a</s></a><s> b</s> <a><c>c</c></a>"},
+		{"[a\\]b](u) [a&amp;](u)", "<a>a\\]b</a> <a>a&amp;</a>"},
 		{"a\rb\n**c**\r\nd", "ab\n<s>c</s>\nd"},
 	} {
 		if got := render(c.src); got != c.want {
@@ -99,6 +108,7 @@ func TestReadLineRandom(t *testing.T) {
 		}
 		return b.String()
 	}
+	address := regexp.MustCompile(`\]\([^\n]*\)|\[`)
 	for range 4000 {
 		d := NewDocument(gen(1 + rng.IntN(25)))
 		d.parsed()
@@ -122,7 +132,7 @@ func TestReadLineRandom(t *testing.T) {
 					if seg.end <= from {
 						t.Fatalf("%q line %d: %+v", src, p, info.segments)
 					}
-					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && taskBox(strings.TrimSpace(cut)+" ") == 0 && strings.Trim(cut, "*_`#~- \t\r") != "" {
+					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && taskBox(strings.TrimSpace(cut)+" ") == 0 && strings.Trim(address.ReplaceAllString(cut, ""), "*_`#~- \t\r") != "" {
 						t.Fatalf("%q line %d hides %q", src, p, cut)
 					}
 					from = seg.end

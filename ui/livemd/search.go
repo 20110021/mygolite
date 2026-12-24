@@ -281,6 +281,9 @@ func (ed *editor) matchHidden() (int, bool) {
 	}
 	for _, g := range info.segments {
 		if g.hides(revealed{-1, -1, -1}) && from < in+s.size && g.end > in {
+			if g.role == entering {
+				return ed.text.byteOf(a-in+from) + 1, true // within the link
+			}
 			return ed.text.byteOf(a), true
 		}
 		from = g.end

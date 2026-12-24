@@ -40,6 +40,10 @@ func (ed *editor) edit(fn func()) {
 	ed.quiet = false
 	ed.doc.lock()
 	fn()
+	ed.wrote = typed{}
+	if ed.writes {
+		ed.wrote = typed{version: ed.doc.version, caret: ed.doc.caret}
+	}
 	ed.doc.unlock()
 	ed.affinity = text.Downstream
 	ed.hasDesired = false
@@ -63,7 +67,10 @@ func (ed *editor) insert(s string) {
 		return
 	}
 	a, z := ed.selection()
-	ed.write(a, z, s, a == z && utf8.RuneCountInString(s) == 1 && s != "\n")
+	one := utf8.RuneCountInString(s) == 1 && s != "\n"
+	ed.writes = one
+	ed.write(a, z, s, a == z && one)
+	ed.writes = false
 }
 
 // deleteRange deletes the runes from a to z.

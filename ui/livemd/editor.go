@@ -72,6 +72,12 @@ type Options struct {
 	// OnImages, if set, takes the images the user pastes, or drops between
 	// two lines, unless the document is plain text.
 	OnImages func(Images)
+	// OnLink, if set, opens the links of the text, on a click with Cmd held,
+	// or Ctrl where that is the key: it gets their addresses as written.
+	OnLink func(address string)
+	// LinkMenu, if set, puts what there is to do with a link, by its address,
+	// at the top of the menu that a right-click on it opens.
+	LinkMenu func(m *ui.Menu, address string)
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.
 	OnChange func()
@@ -163,6 +169,11 @@ type editor struct {
 	// marks: the caret's, or -1 without the focus. It stays while a drag
 	// selects, so that the text does not move under the pointer.
 	revealAt int
+	// revealWrote says that the user has just typed what is before it, as
+	// wrote does of the caret, while that and the text stay as they are.
+	revealWrote bool
+	wrote       typed
+	writes      bool // typing changes the text
 	// quiet says that the user has done nothing in the text yet: a document
 	// opens to be read, without the marks where its caret happens to be.
 	quiet bool
@@ -183,6 +194,12 @@ type editor struct {
 	composeSelected ui.TextInputRange
 	imeEdit         bool
 	imeStep         bool
+
+	// over is the cursor for what the pointer is over.
+	// pressed is the address of the link pressed to open it, and onMenu that
+	// of the one a menu opens on, or "" (link.go).
+	over            style.CursorShape
+	pressed, onMenu string
 
 	// A drag selecting by runes, words or lines, from where it started.
 	dragging  bool
@@ -214,7 +231,7 @@ type editor struct {
 }
 
 var (
-	editorStyle = style.Of(style.Overflow(style.Scroll), style.Grow(1), style.Padding(0), style.Cursor(style.CursorText), style.MinHeight(40))
+	editorStyle = style.Of(style.Overflow(style.Scroll), style.Grow(1), style.Padding(0), style.MinHeight(40))
 	rowStyle    = style.Of(style.Direction(style.Vertical), style.Align(style.Stretch), style.Padding(0))
 )
 
@@ -273,7 +290,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if v := ed.opts.Viewport; v != nil {
 		v.ed = ed
 	}
-	el.BaseStyle(style.Of(editorStyle, style.Padding(ed.opts.PaddingY, 0)))
+	ed.setOver(style.CursorText)
 	label := ed.opts.Label
 	if label == "" {
 		label = "Markdown"
@@ -283,7 +300,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	// (ReadOnly), for the Edit menu's Copy and Select All.
 	el.TextInputClient(ed)
 	ed.active = c.WindowActive()
-	el.Focusable().OnKey(ed.key).OnPointer(ed.pointer).OnFocus(func(on bool) {
+	el.Focusable().OnKey(ed.key).OnPointer(ed.pointer).OnPointerMove(ed.hover).OnFocus(func(on bool) {
 		ed.focused = on
 		if !on {
 			ed.stopDrag()
@@ -571,6 +588,7 @@ func (ed *editor) moveIDs(old source, c change) {
 // setRevealAt has the marks at the caret show.
 func (ed *editor) setRevealAt() {
 	at, hidden := ed.matchHidden()
+	ed.revealWrote = false
 	switch {
 	case hidden:
 		ed.revealAt = at
@@ -578,6 +596,7 @@ func (ed *editor) setRevealAt() {
 		ed.revealAt = -1
 	case !ed.dragging:
 		ed.revealAt = ed.text.byteOf(ed.caret)
+		ed.revealWrote = ed.wrote.version == ed.doc.version && ed.wrote.caret == ed.caret
 	}
 }
 
@@ -682,7 +701,12 @@ func (ed *editor) hit(p ui.Point) (int, text.Affinity) {
 	if !ok {
 		return 0, text.Downstream
 	}
-	return ed.text.paraStart(i) + ed.views[ed.ids[i]].undisplay(d), aff
+	lv, ps := ed.views[ed.ids[i]], ed.text.paraStart(i)
+	at := lv.undisplay(d)
+	if l, ok := ed.linkAt(p); ok && (lv.key.grid == nil || lv.key.source) {
+		at = max(l.start, min(at, l.end)) // on its text, rather than beside it
+	}
+	return ps + at, aff
 }
 
 // hitShown returns the line at p, in the window, and the place in the
@@ -746,7 +770,7 @@ func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
 	d.unlock()
 	ed.anchor, ed.caret, ed.affinity = anchor, caret, affinity
 	ed.quiet = false
-	ed.slide.typed, ed.typed = false, typed{}
+	ed.slide.typed, ed.typed, ed.wrote = false, typed{}, typed{}
 	ed.reveal, ed.revealSoft, ed.whole = true, true, !ed.dragging && !ed.pointing
 	ed.restartBlink()
 	ed.refresh()
