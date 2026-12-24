@@ -50,6 +50,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -run XXX -bench DWriteChinese -benchtime 20x ./internal/text
+      - run: go test -v -run DWriteHanFamily -bench DWriteChinese -benchtime 20x ./internal/text
       - run: go test -c -o livemd.test.exe ./ui/livemd
       - run: cd ui/livemd && ../../livemd.test.exe -test.run XXX -test.bench '^Benchmark(Type|TypeChunks|Arrow|TypeInLines|FlowFrame|LineBreak|TurnFrame|Open)$' -test.benchtime 20x
