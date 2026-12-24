@@ -50,11 +50,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - run: go test -c -o text.test.exe ./internal/text
       - run: go test -c -o livemd.test.exe ./ui/livemd
-      - run: cd ui/livemd && ../../livemd.test.exe -test.run XXX -test.bench '^Benchmark(Type|Arrow|TypeInLines|FlowFrame|LineBreak|TurnFrame|Open)$' -test.benchtime 10x -test.cpuprofile ../../bench.prof
+      - run: cd internal/text && ../../text.test.exe -test.run XXX -test.bench '^Benchmark(LayoutLong|LayoutDocument|LayoutResizeChinese)$' -test.benchtime 10x
+      - run: cd ui/livemd && ../../livemd.test.exe -test.run XXX -test.bench '^Benchmark(Type|Arrow|TypeInLines|FlowFrame|LineBreak|TurnFrame|Open)$' -test.benchtime 10x
+      - run: cd ui/livemd && ../../livemd.test.exe -test.run XXX -test.bench '^BenchmarkType$/line' -test.benchtime 100x -test.cpuprofile ../../bench.prof
       - if: always()
-        run: go tool pprof -top -cum livemd.test.exe bench.prof | head -60
-      - if: always()
-        run: cd ui/livemd && ../../livemd.test.exe -test.run TestTypingLeavesTheRest -test.cpuprofile ../../long.prof || true
-      - if: always()
-        run: go tool pprof -top -cum livemd.test.exe long.prof | head -60
+        run: go tool pprof -top -cum -lines livemd.test.exe bench.prof | grep -v 'ui\.\|testing\.\|reactive' | head -50
