@@ -69,8 +69,8 @@ func TestSizeFuncs(t *testing.T) {
 // by two of them, typed or not.
 func TestLineChars(t *testing.T) {
 	line := strings.Repeat("字", 300)
-	tt, ed := newTester(t, typedIndent+line+"\n"+line+"\n"+strings.Repeat("远处的灯火，一点点亮起来。", 20))
-	tt.Resize(2000, 600)
+	tt, ed := newTester(t, typedIndent+line+"\n"+line+"\n"+strings.Repeat("远处的灯火，一点点亮起来，", 20)) // 。 is narrow in some systems' fonts
+	tt.Resize(2030, 600)
 	tt.Frame()
 	for _, size := range []float32{12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 40} {
 		for _, n := range []int{20, 32, 40, 50} {
@@ -82,10 +82,6 @@ func TestLineChars(t *testing.T) {
 					t.Errorf("at %v line %d has %d characters, want %d", size, p, end, want)
 				}
 			}
-			if t.Failed() {
-				logAdvances(t, ed, 2, n)
-				t.FailNow()
-			}
 			typed := startOf(ed, 0)
 			ed.doc.SetIndent(IndentAuto)
 			tt.Frame()
@@ -94,15 +90,4 @@ func TestLineChars(t *testing.T) {
 			}
 		}
 	}
-}
-
-// logAdvances logs how wide the first n characters of line p are.
-func logAdvances(t *testing.T, ed *editor, p, n int) {
-	t.Logf("a character is %v wide, the line %v, its room %v at each side", ed.charWidth(), ed.column(ed.width), ed.margin(ed.width))
-	ed.view(p, ed.width).t.each(func(l *text.Layout, x, _ float32, _ int) {
-		r := []rune(l.Params.Text)
-		for _, g := range l.Lines[0].Glyphs[:min(n+1, len(l.Lines[0].Glyphs))] {
-			t.Logf("%q at %v is %v wide", string(r[g.Cluster]), x+g.X, g.Advance)
-		}
-	})
 }
