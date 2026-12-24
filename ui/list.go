@@ -797,6 +797,18 @@ func (l *ListElement[T, K]) Reveal(i int, y, h float32) {
 	}
 }
 
+// ShowFrom scrolls the list at once so that its view starts y DIPs down the
+// row of index i, as far as its rows go. Called from OnWidth, the list lays
+// out there first.
+func (l *ListElement[T, K]) ShowFrom(i int, y float32) {
+	if l.Valid() {
+		v := l.v
+		v.held = nil
+		v.takeOver()
+		v.setRowPlace(i, float64(y))
+	}
+}
+
 // ScrollBy scrolls the list by dy DIPs, down for a positive dy, as the
 // wheel does, as far as its rows go, and reports whether it moved: a view
 // that scrolls on its own, as a feed following what comes in.
