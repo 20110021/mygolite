@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -267,6 +268,15 @@ func TestDWriteHanFamily(t *testing.T) {
 	defer s.mu.Unlock()
 	e := s.engine().(*dwrite)
 	e.hanRead, e.han = true, nil
+	kerned := 0
+	start := time.Now()
+	e.hanFalls = true
+	e.shapeText([]rune("字"), Style{Size: 16, Lang: "zh-Hans"}, nil, 0, false, false)
+	e.hanFalls = false
+	t.Logf("the first character takes %v", time.Since(start))
+	start = time.Now()
+	e.hanFamily(Style{Size: 16, Lang: "zh-Hans"}, "zh-Hans")
+	t.Logf("its family takes %v", time.Since(start))
 	for _, lang := range []string{"zh-Hans", "zh-Hans-CN", "zh-Hant", "ja"} {
 		name := e.hanFamily(Style{Size: 16, Lang: lang}, lang)
 		t.Logf("%s falls back to %q", lang, syscall.UTF16ToString(name))
@@ -303,8 +313,14 @@ func TestDWriteHanFamily(t *testing.T) {
 			}
 			for k, w := range want {
 				g := got[k]
-				if g.ID != w.ID || g.Font != w.Font || g.Cluster != w.Cluster || g.X-w.X > 0.01 || w.X-g.X > 0.01 {
-					t.Fatalf("%q in %+v draws %q in %s at %v, falling back in %s at %v", string(text), style, string(text[g.Cluster]), faceFamily(g.Font.native), g.X, faceFamily(w.Font.native), w.X)
+				// Quotes and Latin of the text's own font, in one run now
+				// where falling back split them, may kern.
+				if g.ID != w.ID || g.Font != w.Font || g.Cluster != w.Cluster || isCJK(text[g.Cluster]) && g.Advance != w.Advance {
+					t.Fatalf("%q in %+v draws %q in %s %v wide, falling back in %s %v wide", string(text), style, string(text[g.Cluster]), faceFamily(g.Font.native), g.Advance, faceFamily(w.Font.native), w.Advance)
+				}
+				if d := g.Advance - w.Advance; (d > 0.01 || d < -0.01) && kerned < 5 {
+					kerned++
+					t.Logf("%q before %q is %v wide, falling back %v", string(text[g.Cluster]), string(text[min(g.Cluster+1, len(text)-1)]), g.Advance, w.Advance)
 				}
 			}
 		}
