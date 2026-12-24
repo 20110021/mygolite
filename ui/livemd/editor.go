@@ -45,6 +45,9 @@ type Options struct {
 	// Search, if set, is a search of the document, whose matches the editor
 	// marks while it shows.
 	Search *Search
+	// Viewport, if set, is where the document opens, and tells what the
+	// editor shows of it.
+	Viewport *Viewport
 	// CoverFunc, if set, returns how wide and high what floats over the
 	// editor's top right corner is, as a panel that searches, or 0. The
 	// text goes down as far as shows the match under it, and back once
@@ -244,10 +247,14 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		OnWidth(func(w float32) {
 			if w > 0 {
 				ed.width = w
+				ed.openAt()
 			}
 		})
 	el := ed.list.Element
 	ed.el = el
+	if v := ed.opts.Viewport; v != nil {
+		v.ed = ed
+	}
 	el.BaseStyle(style.Of(editorStyle, style.Padding(ed.opts.PaddingY, 0)))
 	label := ed.opts.Label
 	if label == "" {
@@ -315,9 +322,10 @@ func Editor(doc *Document, options ...Options) ui.Element {
 
 // heldLine returns the caret's line and the top of its visual line in its
 // row, which the list keeps still as lines above it change height while
-// the editor has the focus.
+// the editor has the focus. A document just opened keeps what is at the top of
+// the view instead, as its pictures load.
 func (ed *editor) heldLine() (int, float32, bool) {
-	if !ed.focused || ed.text.Len() < ed.caret {
+	if !ed.focused || ed.quiet || ed.text.Len() < ed.caret {
 		return 0, 0, false
 	}
 	i := ed.caretPara()
