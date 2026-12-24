@@ -668,6 +668,9 @@ func (e *engine) commandShortcut(name string, run bool) bool {
 // pointerMoved follows the pointer: hover, and a press's moves.
 func (e *engine) pointerMoved(p Point, mods Modifiers) {
 	e.pointer, e.pointerIn = p, true
+	if s, ok := e.pointerSig.(*reactive.Signal[Point]); ok {
+		e.handle(func() { s.Set(p) })
+	}
 	e.setMods(mods)
 	if e.gesture != nil && e.gesture.move(p) {
 		return

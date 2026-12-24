@@ -32,6 +32,19 @@ func (c *Context) WindowActive() Reader[bool] {
 	return a
 }
 
+// Pointer returns where the pointer is in the window, or was last, read as a
+// signal is: it changes with each move, over any element, and with a press
+// held too. An element hears those over itself with OnPointerMove.
+func (c *Context) Pointer() Reader[Point] {
+	e := c.e
+	if p, ok := e.pointerSig.(*reactive.Signal[Point]); ok {
+		return p
+	}
+	p := reactive.NewSignal(e.pointer)
+	e.pointerSig = p
+	return p
+}
+
 // accentFaded runs fn with true while the window draws id's theme with
 // its accent faded (drawnTheme: a window not drawn as active, in a theme
 // whose InactiveAccent is not its Accent), and with false as it draws it

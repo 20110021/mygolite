@@ -85,6 +85,8 @@ type engine struct {
 	// Context.WindowActive, WindowHidden and Region, nil until a view
 	// asks (windowstate.go).
 	activeSig, hiddenSig, regionSig any
+	// pointerSig is that of Context.Pointer, nil until it is asked for.
+	pointerSig any
 	// byFinger says a finger pressed last, not the mouse, and no key was
 	// typed since: what it focuses shows an on-screen keyboard.
 	byFinger bool
