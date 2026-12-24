@@ -630,10 +630,11 @@ func (d *Document) runeAfterMarks(i int) int {
 	md := d.parsed()
 	at := d.text.byteOf(i)
 	out := at
-	in := md.Inlines(blockAt(md, at))
-	for k := len(in) - 1; k >= 0; k-- {
-		if n := len(markOf(in[k].Kind)); n > 0 && in[k].End-n == out {
-			out = in[k].End
+	for in := range md.InlinesIn(blockAt(md, at), at, at) {
+		for k := len(in) - 1; k >= 0; k-- {
+			if n := len(markOf(in[k].Kind)); n > 0 && in[k].End-n == out {
+				out = in[k].End
+			}
 		}
 	}
 	if out == at {
@@ -651,10 +652,11 @@ func (d *Document) runeBeforeMarks(i int) int {
 	md := d.parsed()
 	at := d.text.byteOf(i)
 	out := at
-	in := md.Inlines(blockAt(md, at))
-	for k := len(in) - 1; k >= 0; k-- {
-		if n := len(markOf(in[k].Kind)); n > 0 && in[k].Start+n == out {
-			out = in[k].Start
+	for in := range md.InlinesIn(blockAt(md, at), at, at) {
+		for k := len(in) - 1; k >= 0; k-- {
+			if n := len(markOf(in[k].Kind)); n > 0 && in[k].Start+n == out {
+				out = in[k].Start
+			}
 		}
 	}
 	if out == at {
@@ -673,11 +675,12 @@ func (d *Document) withMarks(a, z int) (int, int, bool) {
 	at, end := d.text.byteOf(a), d.text.byteOf(z)
 	from, to := at, end
 	for i := blockAt(md, at); i < md.Len() && md.Block(i).Start < end; i++ {
-		in := md.Inlines(i)
-		for k := len(in) - 1; k >= 0; k-- {
-			x := &in[k]
-			if n := len(markOf(x.Kind)); n > 0 && from <= x.Start+n && to >= x.End-n {
-				from, to = min(from, x.Start), max(to, x.End)
+		for in := range md.InlinesIn(i, at, end) {
+			for k := len(in) - 1; k >= 0; k-- {
+				x := &in[k]
+				if n := len(markOf(x.Kind)); n > 0 && from <= x.Start+n && to >= x.End-n {
+					from, to = min(from, x.Start), max(to, x.End)
+				}
 			}
 		}
 	}

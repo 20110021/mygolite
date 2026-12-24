@@ -64,7 +64,10 @@ func countRange(md *parser.Document, start, end int) Count {
 		}
 		switch b.Kind {
 		case parser.Paragraph, parser.Heading, parser.TableCell:
-			c.inlines(md.Inlines(i))
+			c.at = -1
+			for in := range md.InlinesIn(i, start, end) {
+				c.inlines(in)
+			}
 		case parser.CodeBlock, parser.MathBlock, parser.HTMLBlock:
 			tags := tagBlanker{}
 			for k := range md.LineCount(i) {
@@ -93,6 +96,7 @@ type counter struct {
 	// already, and line is how many characters were before the line.
 	word bool
 	line int
+	at   int // where the text before ends in the block, or -1
 }
 
 func (c *counter) endLine() {
@@ -103,21 +107,20 @@ func (c *counter) endLine() {
 }
 
 func (c *counter) inlines(in []parser.Inline) {
-	at := 0 // where the text before ends
 	for i := 0; i < len(in); i++ {
 		x := &in[i]
-		if i == 0 {
-			at = x.Start
+		if c.at < 0 {
+			c.at = x.Start
 		}
 		switch x.Kind {
 		case parser.Image:
 			i = x.Next - 1 // its description does not show
 		case parser.Text, parser.Code, parser.Math, parser.Mention, parser.Reference:
 			// Lines end within links and tags too.
-			if strings.Contains(c.src[min(at, x.Start):x.Start], "\n") {
+			if strings.Contains(c.src[min(c.at, x.Start):x.Start], "\n") {
 				c.endLine()
 			}
-			at = x.End
+			c.at = x.End
 			if x.Kind == parser.Text || !strings.Contains(c.src[x.Start:x.End], "\n") {
 				c.leaf(x.Text, x.Start, x.End)
 				continue

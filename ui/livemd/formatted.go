@@ -76,9 +76,10 @@ type formatter struct {
 	space      bool
 	// margin is where more on the margins of the last paragraph goes in out.
 	margin int
-	// block is the last one whose text was written, and next the first of
-	// its inlines that goes on after the line before.
-	block, next int
+	// run starts the inlines whose text was written last, and next is the
+	// first of them that goes on after the line before.
+	run  *parser.Inline
+	next int
 }
 
 func (w *formatter) put(s ...string) {
@@ -140,9 +141,11 @@ func (w *formatter) line(s string, at int, alone bool) {
 	var in []parser.Inline
 	from, to := text, at+len(strings.TrimRight(s, " \t\r"))
 	if b != nil {
-		in = w.md.Inlines(i)
-		if i != w.block {
-			w.block, w.next = i, 0
+		for run := range w.md.InlinesIn(i, at, r.end) {
+			in = run // the last is the line's, after what may end where it starts
+		}
+		if len(in) > 0 && w.run != &in[0] {
+			w.run, w.next = &in[0], 0
 		}
 		for w.next < len(in) && in[w.next].End <= at {
 			w.next = in[w.next].Next

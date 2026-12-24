@@ -147,12 +147,13 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 				r.put(r.end, 0, opening, r.addGroup(r.start, r.end))
 			}
 		case parser.Paragraph, parser.TableCell:
-			in := md.Inlines(i)
-			if b.Kind == parser.Paragraph && len(r.levels) == 0 {
-				r.readImage(in)
-			}
-			if !r.image {
-				r.readInlines(in, 0, -1)
+			for in := range md.InlinesIn(i, r.start, r.end) {
+				if b.Kind == parser.Paragraph && len(r.levels) == 0 {
+					r.readImage(in)
+				}
+				if !r.image {
+					r.readInlines(in, 0, -1)
+				}
 			}
 		}
 	}
