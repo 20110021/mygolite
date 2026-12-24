@@ -562,6 +562,49 @@ func TestDocumentRenameMove(t *testing.T) {
 	}
 }
 
+// TestDocumentSaveTypes saves a document as the type of the file it is, or is a
+// copy of, which comes first in the dialog; a new one as the first type.
+func TestDocumentSaveTypes(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff, Types: []DocumentType{
+		{Name: "Page " + t.Name(), Extensions: []string{"page", "pg"}}, {Name: "Text " + t.Name(), Extensions: []string{"txt"}},
+	}})
+	var name, first string
+	onMain(func() {
+		fb.OnSaveDialog = func(o *platform.SaveDialogOptions) string {
+			if len(o.Filters) != 2 {
+				t.Errorf("the dialog filters %+v", o.Filters)
+			}
+			name, first = filepath.Base(o.DefaultPath), o.Filters[0].Extensions[0]
+			return ""
+		}
+	})
+	asks := func(d *Document[string], wantName, wantFirst string) {
+		t.Helper()
+		if name, first = "", ""; !errors.Is(d.SaveAs(""), ErrCanceled) || name != wantName || first != wantFirst {
+			t.Errorf("%s is saved as %q, a %s, want %q, a %s", d.Name(), name, first, wantName, wantFirst)
+		}
+	}
+	d := ds.New()
+	asks(d, "Untitled.page", "page")
+	asks(d.Duplicate(), "Untitled copy.page", "page")
+	for _, c := range []struct{ file, copy, first string }{
+		{"a.txt", "a copy.txt", "txt"}, {"b.pg", "b copy.pg", "page"}, {"c.page", "c copy.page", "page"},
+	} {
+		d, err := ds.Open(writeTemp(t, c.file, "x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		asks(d, c.file, c.first)
+		dup := d.Duplicate()
+		asks(dup, c.copy, c.first)
+		asks(dup.Duplicate(), strings.Replace(c.copy, " copy", " copy copy", 1), c.first)
+		dir := t.TempDir()
+		if err := dup.MoveTo(dir); err != nil || dup.Path() != filepath.Join(dir, c.copy) {
+			t.Errorf("the copy moves to %s, %v", dup.Path(), err)
+		}
+	}
+}
+
 // TestDocumentReplaceAsks has nobody asked yet about the file a document
 // would replace: one with the name of an untitled document in the folder
 // it moves to, or with the extension added to the name a dialog gave.

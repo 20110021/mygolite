@@ -46,7 +46,8 @@ const (
 // least one Type are required.
 type DocumentsOptions[T any] struct {
 	// Types are the kinds of files the documents are. Open dialogs show
-	// them, and new documents are saved as the first.
+	// them, and new documents are saved as the first, a copy as what the
+	// file it is of is.
 	Types []DocumentType
 	// New returns the content of a new, untitled document; nil gives the
 	// zero value of T.
@@ -441,6 +442,9 @@ type docBase struct {
 	// which other untitled documents don't take.
 	name     string
 	untitled int
+	// copyOf is the file an untitled document is a copy of, whose type it
+	// is saved as.
+	copyOf string
 	// changes counts the changes of the content; savedAt is the change
 	// the file has, backedUp the one the recovery copy has (0: none).
 	changes, savedAt, backedUp uint64
@@ -830,16 +834,14 @@ func (k *docKind) filters() []FileFilter {
 }
 
 // handles reports whether the kind opens path, by its extension.
-func (k *docKind) handles(path string) bool {
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	for _, t := range k.types {
-		for _, e := range t.Extensions {
-			if strings.EqualFold(e, ext) {
-				return true
-			}
-		}
-	}
-	return false
+func (k *docKind) handles(path string) bool { return k.typeOf(path) >= 0 }
+
+// typeOf returns which of the kind's types path is, by its extension, or -1.
+func (k *docKind) typeOf(path string) int {
+	ext := strings.TrimPrefix(filepath.Ext(path), ".")
+	return slices.IndexFunc(k.types, func(t DocumentType) bool {
+		return slices.ContainsFunc(t.Extensions, func(e string) bool { return strings.EqualFold(e, ext) })
+	})
 }
 
 // nextUntitled returns the smallest number no untitled document has.

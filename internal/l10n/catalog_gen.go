@@ -2686,6 +2686,22 @@ func (msgs Messages) UntitledNumbered(n int) string {
 	return Catalog.Format(msgs.locale, "untitledNumbered", map[string]any{"n": n})
 }
 
+// CopyOfDocument says "{name} copy"
+// in the language the app shows.
+//
+// The name of a copy of a document before it is saved.
+func CopyOfDocument(name string) string {
+	return Catalog.Say("copyOfDocument", map[string]any{"name": name})
+}
+
+// CopyOfDocument says "{name} copy"
+// in the language of msgs.
+//
+// The name of a copy of a document before it is saved.
+func (msgs Messages) CopyOfDocument(name string) string {
+	return Catalog.Format(msgs.locale, "copyOfDocument", map[string]any{"name": name})
+}
+
 // Cancel says "Cancel"
 // in the language the app shows.
 //

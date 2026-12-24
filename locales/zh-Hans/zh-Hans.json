@@ -160,6 +160,7 @@
   "menuClearRecent": "清除菜单",
   "untitled": "未命名",
   "untitledNumbered": "未命名 {n, number, ::group-off}",
+  "copyOfDocument": "{name} 副本",
   "cancel": "取消",
   "save": "保存",
   "saveEllipsis": "保存…",

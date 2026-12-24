@@ -1,6 +1,7 @@
 package mygo
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -457,13 +458,13 @@ func (b *docBase) askPath(title, button, nameLabel string) (string, error) {
 	b.mu.Lock()
 	path, name := b.path, b.nameLocked()
 	b.mu.Unlock()
-	ext := b.kind.types[0].Extensions[0]
+	ext, filters := b.saveTypes()
 	def := path
 	if def == "" {
 		dir, _ := App.Path(PathDocuments)
 		def = filepath.Join(dir, name+"."+ext)
 	}
-	opts := SaveDialogOptions{Parent: b.parent(), Title: title, ButtonLabel: button, DefaultPath: def, Filters: b.kind.filters()}
+	opts := SaveDialogOptions{Parent: b.parent(), Title: title, ButtonLabel: button, DefaultPath: def, Filters: filters}
 	opts.NameFieldLabel = nameLabel
 	target, err := Dialog.Save(opts)
 	if err != nil {
@@ -482,6 +483,24 @@ func (b *docBase) askPath(title, button, nameLabel string) (string, error) {
 		}
 	}
 	return target, nil
+}
+
+// saveTypes returns the extension of the file b is saved to, without its dot,
+// unless the user gives another, and the dialog's filters: those of the file b
+// is, or is a copy of, come first.
+func (b *docBase) saveTypes() (string, []FileFilter) {
+	b.mu.Lock()
+	like := cmp.Or(b.path, b.copyOf)
+	b.mu.Unlock()
+	filters := b.kind.filters()
+	i := b.kind.typeOf(like)
+	if i < 0 {
+		return b.kind.types[0].Extensions[0], filters
+	}
+	own := filters[i]
+	copy(filters[1:], filters[:i])
+	filters[0] = own
+	return strings.TrimPrefix(filepath.Ext(like), "."), filters
 }
 
 // confirmReplace asks whether to replace the file at target, if there is
@@ -505,12 +524,15 @@ func (b *docBase) confirmReplace(target string) error {
 // duplicate makes an untitled copy of b, as File > Duplicate does.
 func (b *docBase) duplicate() *docBase {
 	snap := b.ops.capture()
-	name := b.Name()
-	if b.Path() != "" {
+	b.mu.Lock()
+	name, like := b.nameLocked(), cmp.Or(b.path, b.copyOf)
+	if b.path != "" {
 		name = strings.TrimSuffix(name, filepath.Ext(name))
 	}
-	d, _ := b.kind.create(snap.value, name+" copy")
+	b.mu.Unlock()
+	d, _ := b.kind.create(snap.value, menuMessages().CopyOfDocument(name))
 	d.id = randomText()
+	d.copyOf = like
 	d.ops.restore(snap.value)
 	d.dirtySince = time.Now()
 	b.kind.show(d)
@@ -565,7 +587,8 @@ func (b *docBase) moveTo(dir string) error {
 		dir = dirs[0]
 	}
 	if path == "" {
-		target := filepath.Join(dir, b.Name()+"."+b.kind.types[0].Extensions[0])
+		ext, _ := b.saveTypes()
+		target := filepath.Join(dir, b.Name()+"."+ext)
 		if err := b.confirmReplace(target); err != nil {
 			return err
 		}

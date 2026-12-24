@@ -159,6 +159,7 @@
   "menuClearRecent": "Clear Menu",
   "untitled": "Untitled",
   "untitledNumbered": "Untitled {n, number, ::group-off}",
+  "copyOfDocument": "{name} copy",
   "cancel": "Cancel",
   "save": "Save",
   "saveEllipsis": "Save…",

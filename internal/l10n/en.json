@@ -762,6 +762,15 @@
       }
     }
   },
+  "copyOfDocument": "{name} copy",
+  "@copyOfDocument": {
+    "description": "The name of a copy of a document before it is saved.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "cancel": "Cancel",
   "@cancel": {
     "description": "A button of a dialog that cancels what it asks about."
