@@ -75,10 +75,7 @@ func (e *engine) breathesCaret() bool {
 // Context.BreathesCaret, the system draws it over the window and fades it
 // as b says, for which the window draws no frame.
 func (p *Painter) Caret(r Rect, c style.Color, radius float32, since time.Time, b Breath) {
-	e, px := p.e, p.snap(r)
-	// It starts on a whole pixel and is as wide as asked, to half a pixel,
-	// wherever it is: snapped, a width between two would come and go.
-	px.W = max(round(r.W*p.scale*2)/2, 1)
+	e, px := p.e, p.caretBox(r)
 	if p.at == 0 || p.copying || p.layerOf != 0 || p.xf.Set || p.opacity != 1 || px.Empty() || !e.breathesCaret() {
 		p.caretFill(px, c, radius)
 		return
@@ -105,6 +102,21 @@ func (p *Painter) Caret(r Rect, c style.Color, radius float32, since time.Time, 
 	}
 	p.caretFill(px, show, radius)
 	p.s.Ops[len(p.s.Ops)-1].Caret = true
+}
+
+// CaretMark draws r as Caret does, and leaves it to the frames: a caret
+// that fades where it was, as the window's is elsewhere already.
+func (p *Painter) CaretMark(r Rect, c style.Color, radius float32) {
+	p.caretFill(p.caretBox(r), c, radius)
+}
+
+// caretBox returns r in pixels. It starts on a whole pixel and is as wide
+// as asked, to half a pixel, wherever it is: snapped, a width between two
+// would come and go.
+func (p *Painter) caretBox(r Rect) scene.Rect {
+	px := p.snap(r)
+	px.W = max(round(r.W*p.scale*2)/2, 1)
+	return px
 }
 
 // caretFill fills r, in pixels.

@@ -135,6 +135,11 @@ type motionEngine interface {
 	glide(e *engine, id nodeID, dx, dy float32)
 	// slide is glide as a says, whatever id's transition.
 	slide(e *engine, id nodeID, dx, dy float32, a Animation)
+	// slideRow is slide for a list's row moved up by dy, its first frame
+	// already on its way, and slideAlong has id go as far and as fast as
+	// like (ListElement.GlideRows).
+	slideRow(e *engine, id nodeID, dy float32, a Animation)
+	slideAlong(e *engine, id, like nodeID)
 	sized(e *engine, id nodeID, w, h float32) (float32, float32)
 	// leave takes id out of the view, after its Exit; leaveLayer the
 	// nodes of l, closing, and reports whether some stay as they do.
@@ -163,6 +168,8 @@ func (motionCode) glide(e *engine, id nodeID, dx, dy float32)  { e.glide(id, dx,
 func (motionCode) slide(e *engine, id nodeID, dx, dy float32, a Animation) {
 	e.slide(id, dx, dy, a)
 }
+func (motionCode) slideRow(e *engine, id nodeID, dy float32, a Animation) { e.slideRow(id, dy, a) }
+func (motionCode) slideAlong(e *engine, id, like nodeID)                  { e.slideAlong(id, like) }
 func (motionCode) sized(e *engine, id nodeID, w, h float32) (float32, float32) {
 	return e.sized(id, w, h)
 }
@@ -1756,6 +1763,48 @@ func (e *engine) slide(id nodeID, dx, dy float32, a Animation) {
 	t.to([]float64{0, 0}, a, now)
 	e.startMoving(id, m)
 	e.carryFlights(id, dx, dy)
+}
+
+// slideStep is the time the first frame of a row's slide counts, for the
+// frame that shows a change to show the first step of the way.
+const slideStep = 16 * time.Millisecond
+
+// slideRow is slide for a list's row, which the layout moved by -dy.
+func (e *engine) slideRow(id nodeID, dy float32, a Animation) {
+	moving := e.slidOff(id) != 0
+	e.slide(id, 0, dy, a)
+	if moving {
+		return // it took this frame's step
+	}
+	if x := e.ext[id]; x != nil && x.motion != nil {
+		if t := x.motion.tracks[propPosition]; t != nil {
+			now := t.at
+			t.at = now.Add(-slideStep)
+			t.advance(now)
+			x.motion.show(e.style(id))
+		}
+	}
+}
+
+// slideAlong has id show as far from its place as like does, and go there
+// as fast.
+func (e *engine) slideAlong(id, like nodeID) {
+	x := e.ext[like]
+	if x == nil || x.motion == nil || x.motion.tracks[propPosition] == nil || e.n(id).flags&flagExiting != 0 {
+		return
+	}
+	t := *x.motion.tracks[propPosition]
+	m := e.motionOf(id)
+	m.tracks[propPosition] = &t
+	e.startMoving(id, m)
+}
+
+// slidOff returns how far below its place id shows.
+func (e *engine) slidOff(id nodeID) float32 {
+	if e.n(id).flags&flagMoving == 0 {
+		return 0
+	}
+	return e.ext[id].motion.dy
 }
 
 // carryFlights keeps the elements of a Match flying inside id where they

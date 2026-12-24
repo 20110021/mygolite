@@ -599,6 +599,27 @@ func (l *ListElement[T, K]) MoveAnimation(a Animation) *ListElement[T, K] {
 	return l
 }
 
+// GlideRows makes the rows in view glide to where the next layout puts them, as
+// a, rather than jump there, for that layout alone: whatever moves them, as
+// items that come or go, a row that gets another height or a scroll that
+// comes with it. Each shows where it showed, and goes on from there, and a
+// row made goes along with the one above it: so the lines of a text make
+// room as one breaks in two. Where one is to go further than most, all go
+// at once, as they do where the desktop asks for less motion.
+func (l *ListElement[T, K]) GlideRows(a Animation, most float32) {
+	if a.Duration == 0 {
+		a.Spring.physics() // panics now for invalid options
+	}
+	if !l.Valid() {
+		return
+	}
+	if e := l.c.e; e.motion == nil {
+		e.motion = motionCode{}
+	}
+	l.v.shift, l.v.shifts = &rowShift{a: a, most: most}, true
+	l.c.e.mark(l.id, dirtyWindow)
+}
+
 // EstimatedRowHeight is how high the list takes rows it has not measured
 // to be, until it has measured some: the height of a typical row.
 func (l *ListElement[T, K]) EstimatedRowHeight(h float32) *ListElement[T, K] {

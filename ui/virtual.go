@@ -96,6 +96,14 @@ func (r *vrow[T, K]) element() Element {
 	return Element{c: r.v.c, id: r.node, gen: r.v.e.n(r.node).gen}
 }
 
+// rowShift is how rows glide to where the layouts of a frame, at, put them:
+// as a, those no further than most from there.
+type rowShift struct {
+	a    Animation
+	most float32
+	at   time.Time // zero before its first layout
+}
+
 // virtual is a virtual container of rows of items of type T keyed by K.
 type virtual[T any, K comparable] struct {
 	e  *engine
@@ -129,6 +137,10 @@ type virtual[T any, K comparable] struct {
 	// move, when set, glides rows to their places as the items change
 	// (ListElement.MoveAnimation).
 	move *Animation
+	// shift, when set, has rows glide to their places in the layouts of
+	// one frame, and shifts says some did (ListElement.GlideRows).
+	shift  *rowShift
+	shifts bool
 	// rowStyle is the base style of a row's node, and role its role;
 	// chosen are a list's or a grid's rows' or cells' styles, chosen or
 	// not (bindChosen). The window keeps them (eachStyleID).
@@ -819,7 +831,17 @@ func (v *virtual[T, K]) full(r *vrow[T, K]) float32 {
 // put places row r at y in the view, h high.
 func (v *virtual[T, K]) put(r *vrow[T, K], x0, y0 float32, y float64, h float32) {
 	at := y0 + float32(y)
-	if v.move != nil && v.e.motion != nil {
+	if v.shift != nil {
+		// It glides once all are placed (shiftRows).
+		if r.moved != v.pass {
+			r.moved, r.slid = v.pass, 0
+		}
+		if r.seen == 0 {
+			r.fresh = v.pass
+		} else if r.fresh != v.pass {
+			r.slid += r.at - at
+		}
+	} else if v.move != nil && v.e.motion != nil {
 		switch {
 		case r.seen == 0:
 			// Made now: it may come in with the rows beside it (glideIn).
@@ -882,6 +904,53 @@ func (v *virtual[T, K]) glideIn() {
 			r.slid = d
 		}
 	}
+}
+
+// shiftRows has the rows this layout moved glide from where they showed, if
+// none is to go too far, and those it made go along with the row above them,
+// or, at the top, with the first below. v.order holds the rows placed, in
+// order.
+func (v *virtual[T, K]) shiftRows() {
+	g, like := v.shift, nodeID(0)
+	for _, r := range v.order {
+		if max(r.slid, -r.slid) > g.most {
+			return
+		}
+	}
+	for _, r := range v.order {
+		if r.fresh == v.pass {
+			continue
+		}
+		if r.slid != 0 {
+			v.e.motion.slideRow(v.e, r.node, r.slid, g.a)
+		}
+		if like == 0 {
+			like = r.node
+		}
+	}
+	if like == 0 {
+		return
+	}
+	for _, r := range v.order {
+		if r.fresh == v.pass {
+			v.e.motion.slideAlong(v.e, r.node, like)
+		}
+		like = r.node
+	}
+}
+
+// slidOff returns how far below its place row r shows, or is to, as it
+// glides there (ListElement.GlideRows): was, where it was made in this
+// layout, to go along with the rows beside it.
+func (v *virtual[T, K]) slidOff(r *vrow[T, K], was float64) float64 {
+	off := v.e.slidOff(r.node)
+	if v.shift != nil {
+		if r.fresh == v.pass {
+			return was
+		}
+		off += r.slid
+	}
+	return float64(off)
 }
 
 // rowWidth returns how wide the rows are: the view's, or wider (RowWidth).
@@ -1105,6 +1174,13 @@ func (v *virtual[T, K]) layout(full bool) {
 		x0 -= v.side.left(v.w, e.rtlAt(v.id))
 	}
 	v.pass++
+	if g := v.shift; g != nil {
+		if g.at.IsZero() {
+			g.at = e.now
+		} else if !g.at.Equal(e.now) {
+			v.shift = nil
+		}
+	}
 	v.rewalk, v.walkCapped = v.walkCapped, false
 	if v.stale {
 		// Rows placed before: the rows made now are of items that came.
@@ -1198,9 +1274,9 @@ func (v *virtual[T, K]) layout(full bool) {
 		i := v.anchor
 		below := 0
 		// tail is how far above its place the last row gliding shows
-		// (MoveAnimation): the rows below it, which come up with it,
-		// are made to cover the view.
-		tail := 0.0
+		// (MoveAnimation, GlideRows): the rows below it, which come up with
+		// it, are made to cover the view.
+		tail, off := 0.0, 0.0
 		v.last = v.anchor
 		for ; i < v.n && i-v.anchor < virtualMaxRows; i++ {
 			if y >= H {
@@ -1221,7 +1297,10 @@ func (v *virtual[T, K]) layout(full bool) {
 			}
 			rh := v.size(row)
 			v.put(row, x0, t, y, rh)
-			if row.moved == v.pass {
+			if v.shifts {
+				off = v.slidOff(row, off)
+				tail = min(off, 0)
+			} else if row.moved == v.pass {
 				tail = min(float64(row.slid), 0)
 			}
 			y += float64(rh) + gap
@@ -1262,12 +1341,19 @@ func (v *virtual[T, K]) layout(full bool) {
 		v.atEnd = end == v.n && bottom <= H+0.01
 		break
 	}
-	// Above the anchor, beyond the top of the view.
+	// Above the anchor, beyond the top of the view, and as far as rows that
+	// glide up show below their places.
 	y := -v.off
 	if !pinned {
 		v.first = v.anchor
 	}
-	for i := v.anchor - 1; i >= 0 && v.anchor-i <= v.overscan && !pinned; i-- {
+	head := 0.0
+	if v.shifts && v.n > 0 {
+		if r := v.rows[v.keyOf(v.at(v.anchor))]; r != nil {
+			head = v.slidOff(r, 0)
+		}
+	}
+	for i := v.anchor - 1; i >= 0 && (v.anchor-i <= v.overscan || y+head > 0 && v.anchor-i < virtualMaxRows) && !pinned; i-- {
 		if h, out := v.outOfCover(i, y, -1); out {
 			y -= h + gap
 			continue
@@ -1279,6 +1365,9 @@ func (v *virtual[T, K]) layout(full bool) {
 		rh := v.size(row)
 		y -= float64(rh) + gap
 		v.put(row, x0, t, y, rh)
+		if v.shifts {
+			head = v.slidOff(row, head)
+		}
 	}
 	v.stuck = nil
 	if v.header != nil && v.n > 0 {
@@ -1329,7 +1418,9 @@ func (v *virtual[T, K]) layout(full bool) {
 	}
 	// In the order of their items, for Tab and assistive technology.
 	slices.SortFunc(v.order, func(a, b *vrow[T, K]) int { return a.i - b.i })
-	if v.move != nil && e.motion != nil {
+	if v.shift != nil {
+		v.shiftRows()
+	} else if v.move != nil && e.motion != nil {
 		v.glideIn()
 	}
 	var next nodeID
