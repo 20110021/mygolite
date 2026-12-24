@@ -473,6 +473,16 @@ func (ed *editor) sync() {
 		defer ed.makeWay()()
 		old := ed.text
 		c, ok := d.since(ed.version)
+		if d.reloaded > ed.version && ed.width > 0 {
+			// The file is another now: the view stays with its text.
+			if top, above, shown := ed.top(); shown {
+				was := c
+				if !ok {
+					was = change{oldEnd: old.Len(), newEnd: d.text.Len()}
+				}
+				defer func() { ed.showFrom(follow(old, ed.text, was, top), above) }()
+			}
+		}
 		ed.text, ed.version = d.text, d.version
 		ed.joined, ed.broke = false, 0
 		if !ok {

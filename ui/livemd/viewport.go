@@ -30,11 +30,22 @@ func (v *Viewport) Top() (top int, above float32) {
 
 // now returns where the view is, or where it was last known to be.
 func (v *Viewport) now() (top int, above float32) {
-	ed := v.ed
-	if ed == nil || ed.stats.painted == 0 || !ed.el.Valid() {
+	if v.ed == nil || !v.ed.el.Valid() {
 		return v.top, v.above
 	}
-	ed.sync()
+	v.ed.sync()
+	if top, above, ok := v.ed.top(); ok {
+		return top, above
+	}
+	return v.top, v.above
+}
+
+// top returns where the view is, as Viewport.Top does, and false before the
+// first frame.
+func (ed *editor) top() (top int, above float32, ok bool) {
+	if ed.stats.painted == 0 || !ed.el.Valid() {
+		return 0, 0, false
+	}
 	at := ed.el.LayoutBounds().Y + ed.opts.PaddingY
 	var lv *lineView
 	var box ui.Rect
@@ -48,43 +59,47 @@ func (v *Viewport) now() (top int, above float32) {
 		}
 	}
 	if lv == nil {
-		return 0, 0
+		return 0, 0, true
 	}
 	p, ok := ed.index(lv.id)
 	if !ok {
-		return v.top, v.above
+		return 0, 0, false
 	}
 	ps := ed.text.paraStart(p)
 	if lv.key.folds && !lv.key.source {
-		return ps, (at - box.Y) / box.H
+		return ps, (at - box.Y) / box.H, true
 	}
 	y := at - box.Y - lv.above
 	start, _, ly, lh := lv.t.line(lv.t.positionAt(0, max(y, 0)))
 	if lh <= 0 {
-		return ps, 0
+		return ps, 0, true
 	}
 	if start > 0 {
 		ps += lv.undisplay(start) // else before the marks it starts with
 	}
-	return ps, (y - ly) / lh
+	return ps, (y - ly) / lh, true
 }
 
 // openAt has the editor show from its viewport on, as wide as it now is: until
 // its first frame, as the user may scroll from then on.
 func (ed *editor) openAt() {
-	v := ed.opts.Viewport
-	if v == nil || ed.stats.painted > 0 {
-		return
+	if v := ed.opts.Viewport; v != nil && ed.stats.painted == 0 {
+		ed.showFrom(v.top, v.above)
 	}
+}
+
+// showFrom scrolls at once to where top would return the same.
+func (ed *editor) showFrom(top int, above float32) {
 	defer ed.pass()()
+	ed.gliding = false
 	ed.setLook()
-	at := max(0, min(v.top, ed.text.Len()))
+	at := max(0, min(top, ed.text.Len()))
 	p := ed.text.paraAt(at)
 	lv := ed.view(p, ed.width)
-	y := v.above * lv.h
+	y := above * lv.h
 	if !lv.key.folds || lv.key.source {
 		_, _, ly, lh := lv.t.line(text.CaretPosition{Index: lv.display(at - ed.text.paraStart(p))})
-		y = lv.above + ly + v.above*lh
+		y = lv.above + ly + above*lh
 	}
 	ed.list.ShowFrom(p, max(y, 0))
 }

@@ -23,6 +23,8 @@ type Document struct {
 	// selVersion counts the changes of the selection made by the
 	// document's methods, which the editor then takes.
 	selVersion uint64
+	// reloaded is the version the last Reload made.
+	reloaded uint64
 
 	undo, redo []undoStep
 	lastEdit   time.Time
@@ -147,6 +149,7 @@ func (d *Document) Version() uint64 {
 
 // SetText replaces the source, as when the app opens another file: it is
 // not a step of undo, and clears the history. The caret goes to the start.
+// Reload is for the same file.
 func (d *Document) SetText(src string) {
 	d.lock()
 	defer d.unlock()
