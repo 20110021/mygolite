@@ -5,7 +5,6 @@ package text
 import (
 	"math"
 	"slices"
-	"unicode"
 	"unsafe"
 )
 
@@ -243,108 +242,11 @@ func (w *dwWhole) nextBreak(start int, limit float32) int {
 	return n
 }
 
-// wholePiece is about how many runes shapeWhole has DirectWrite shape at a
-// time.
-const wholePiece = 64
-
-// shapeWhole shapes text into one unwrapped line, or returns nil if it cannot
-// be wrapped purely from one (shapePiece). DirectWrite takes time by the
-// square of a text's length for one in a font it falls back to, as Chinese
-// is, so a long one is shaped in pieces, each ending between two Han
-// characters: neither shapes the other, and a line may break there.
-func (e *dwrite) shapeWhole(text []rune, style Style) *dwWhole {
-	var pieces []*dwWhole
-	from := 0
-	for i := wholePiece; i < len(text)-wholePiece/2; i++ {
-		if i-from < wholePiece || !unicode.Is(unicode.Han, text[i-1]) || !unicode.Is(unicode.Han, text[i]) {
-			continue
-		}
-		w := e.shapePiece(text[from:i], style)
-		if w == nil {
-			return nil
-		}
-		w.flags[len(w.flags)-1] |= clusterCanWrapLineAfter
-		pieces = append(pieces, w)
-		from = i
-	}
-	last := e.shapePiece(text[from:], style)
-	if last == nil || len(pieces) == 0 {
-		return last
-	}
-	return joinWholes(append(pieces, last))
-}
-
-// joinWholes puts pieces of a text shaped one after the other together. The
-// runs of one font at both sides of where they meet are one.
-func joinWholes(pieces []*dwWhole) *dwWhole {
-	w := &dwWhole{oneToOne: true, singleFont: pieces[0].singleFont}
-	extras := false
-	for _, p := range pieces {
-		w.oneToOne = w.oneToOne && p.oneToOne
-		extras = extras || p.extras != nil
-		if a, b := w.singleFont, p.singleFont; a != b && (a == nil || b == nil || a.Ascent != b.Ascent || a.Descent != b.Descent) {
-			w.singleFont = nil
-		}
-	}
-	runes := uint32(0)
-	for _, p := range pieces {
-		clusters, glyphs := uint32(len(w.flags)), uint32(len(w.ids))
-		if n := len(w.runFonts); n > 0 && w.runFonts[n-1] == p.runFonts[0] {
-			w.runFonts, w.runEnds = w.runFonts[:n-1], w.runEnds[:n-1]
-		}
-		w.runFonts = append(w.runFonts, p.runFonts...)
-		for _, end := range p.runEnds {
-			w.runEnds = append(w.runEnds, clusters+end)
-		}
-		w.ids = append(w.ids, p.ids...)
-		w.advances = append(w.advances, p.advances...)
-		w.flags = append(w.flags, p.flags...)
-		if !w.oneToOne {
-			for k := range p.flags {
-				if p.oneToOne {
-					w.starts, w.glyphs = append(w.starts, runes+uint32(k)), append(w.glyphs, glyphs+uint32(k))
-				} else {
-					w.starts, w.glyphs = append(w.starts, runes+p.starts[k]), append(w.glyphs, glyphs+p.glyphs[k])
-				}
-			}
-			if p.oneToOne {
-				w.widths = append(w.widths, p.advances...)
-				runes += uint32(len(p.flags))
-			} else {
-				w.widths = append(w.widths, p.widths...)
-				runes += p.starts[len(p.flags)]
-			}
-		}
-		if extras && p.extras != nil {
-			w.extras = append(w.extras, p.extras...)
-		} else if extras {
-			ri := 0
-			for k := range p.flags {
-				for int(p.runEnds[ri]) <= k {
-					ri++
-				}
-				end := uint32(k + 1)
-				if !p.oneToOne {
-					end = p.glyphs[k+1]
-				}
-				for uint32(len(w.extras)) < glyphs+end {
-					w.extras = append(w.extras, dwGlyphExtra{font: p.runFonts[ri]})
-				}
-			}
-		}
-	}
-	if !w.oneToOne {
-		w.starts = append(w.starts, runes)
-		w.glyphs = append(w.glyphs, uint32(len(w.ids)))
-	}
-	return w
-}
-
-// shapePiece shapes text into one unwrapped DirectWrite layout and extracts
+// shapeWhole shapes text into one unwrapped DirectWrite layout and extracts
 // its cluster metrics, unwrapped runs, and glyphs. It returns nil if the
 // layout cannot be wrapped purely from one line (e.g., RTL runs, soft hyphens,
 // newlines, zero-glyph clusters, or non-monotonic cluster maps).
-func (e *dwrite) shapePiece(text []rune, style Style) *dwWhole {
+func (e *dwrite) shapeWhole(text []rune, style Style) *dwWhole {
 	format := e.format(style)
 	if format == 0 || len(text) == 0 {
 		return nil

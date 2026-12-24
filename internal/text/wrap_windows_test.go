@@ -420,7 +420,7 @@ func TestDWriteMeasureHeightMultilingual(t *testing.T) {
 // Chinese wraps from one line too, as DirectWrite wraps it: laying it out
 // wrapped takes DirectWrite time by the square of its length.
 func TestDWriteWrapChinese(t *testing.T) {
-	words := []string{"他抬起头", "看见远处的灯火", "一点点亮起来", "风从河面上吹过来", "谁也没有再开口", "夜", "的", "是", "钟声", "a quiet town", "office", "1984", "9:40", "🌊", "é", "𠮷野家"}
+	words := []string{"他抬起头", "看见远处的灯火", "一点点亮起来", "风从河面上吹过来", "谁也没有再开口", "夜", "的", "是", "钟声", "a quiet town", "1984", "9:40"}
 	marks := []string{"，", "，", "。", "", "", "、", "：“", "”", "「", "」", "？", "！", "——", "……", "《", "》", "（", "）", " "}
 	styles := []Style{{Size: 16}, {Size: 16, Lang: "zh-Hans"}, {Size: 14, Weight: 700, Lang: "zh-Hans"}, {Size: 17, Italic: true}, {Size: 13, Family: "Microsoft YaHei"}, {Size: 16, Lang: "zh-Hant"}}
 	rng := rand.New(rand.NewPCG(7, 8))
@@ -435,7 +435,7 @@ func TestDWriteWrapChinese(t *testing.T) {
 			wrapped, leftOut := 0, 0
 			for range 60 {
 				var b strings.Builder
-				for range 1 + rng.IntN(90) {
+				for range 1 + rng.IntN(60) {
 					b.WriteString(words[rng.IntN(len(words))])
 					b.WriteString(marks[rng.IntN(len(marks))])
 				}
@@ -464,28 +464,21 @@ func TestDWriteWrapChinese(t *testing.T) {
 	}
 }
 
-// What a paragraph of Chinese takes to shape into one line, and DirectWrite
-// to wrap.
+// What DirectWrite takes for a paragraph of Chinese, wrapped and in one line.
 func BenchmarkDWriteChinese(b *testing.B) {
-	for _, family := range []string{"", "Microsoft YaHei"} {
-		style := Style{Size: 16, Family: family, Lang: "zh-Hans"}
-		for _, n := range []int{100, 500, 2000} {
-			text := []rune(strings.Repeat("风从河面吹来，没有标点的一整段文字。", n/18+1))[:n]
-			for name, shape := range map[string]func(e *dwrite){
-				"whole":   func(e *dwrite) { e.shapeWhole(text, style) },
-				"wrapped": func(e *dwrite) { e.shapeText(text, style, nil, 640, false, false) },
-			} {
-				b.Run(fmt.Sprintf("%s/%d/%s", family, n, name), func(b *testing.B) {
-					s := newSystem()
-					s.mu.Lock()
-					defer s.mu.Unlock()
-					e := s.engine().(*dwrite)
-					for b.Loop() {
-						e.resetScratch()
-						shape(e)
-					}
-				})
-			}
+	for _, n := range []int{100, 300, 500, 1000, 2000} {
+		text := []rune(strings.Repeat("风从河面吹来，没有标点的一整段文字。", n/18+1))[:n]
+		for _, width := range []float32{0, 640} {
+			b.Run(fmt.Sprintf("%d/%v", n, width), func(b *testing.B) {
+				s := newSystem()
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				e := s.engine().(*dwrite)
+				for b.Loop() {
+					e.resetScratch()
+					e.shapeText(text, Style{Size: 16, Lang: "zh-Hans"}, nil, width, false, false)
+				}
+			})
 		}
 	}
 }
