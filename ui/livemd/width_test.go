@@ -82,6 +82,10 @@ func TestLineChars(t *testing.T) {
 					t.Errorf("at %v line %d has %d characters, want %d", size, p, end, want)
 				}
 			}
+			if t.Failed() {
+				logAdvances(t, ed, 2, n)
+				t.FailNow()
+			}
 			typed := startOf(ed, 0)
 			ed.doc.SetIndent(IndentAuto)
 			tt.Frame()
@@ -90,4 +94,15 @@ func TestLineChars(t *testing.T) {
 			}
 		}
 	}
+}
+
+// logAdvances logs how wide the first n characters of line p are.
+func logAdvances(t *testing.T, ed *editor, p, n int) {
+	t.Logf("a character is %v wide, the line %v, its room %v at each side", ed.charWidth(), ed.column(ed.width), ed.margin(ed.width))
+	ed.view(p, ed.width).t.each(func(l *text.Layout, x, _ float32, _ int) {
+		r := []rune(l.Params.Text)
+		for _, g := range l.Lines[0].Glyphs[:min(n+1, len(l.Lines[0].Glyphs))] {
+			t.Logf("%q at %v is %v wide", string(r[g.Cluster]), x+g.X, g.Advance)
+		}
+	})
 }

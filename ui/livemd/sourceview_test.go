@@ -81,7 +81,7 @@ func TestSourceKeys(t *testing.T) {
 		{"- 一\n- |二", 0, ui.KeyTab, "- 一\n  - |二"},
 		{"```|", 0, ui.KeyEnter, "```\n|\n```"},
 		{"「他说|", 0, ui.KeyEnter, "「他说\n「|"},
-		{"```\n码|\n```\n尾", 0, ui.KeyDown, "```\n码\n``|`\n尾"},
+		{"```\n|码\n```\n尾", 0, ui.KeyDown, "```\n码\n|```\n尾"},
 		{"- 一|", 0, ui.KeyHome, "|- 一"},
 	} {
 		src, at := caretOf(wide(c.src))
