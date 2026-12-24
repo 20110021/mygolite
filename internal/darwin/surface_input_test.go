@@ -50,3 +50,36 @@ func TestSurfaceInsertTextWhileBlurred(t *testing.T) {
 		t.Fatalf("selectedRange after clearing blurred = %+v, want nsNotFound", got)
 	}
 }
+
+// TestWrites checks which keys hide the pointer in a text input.
+func TestWrites(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		key   platform.Key
+		chars string
+		want  bool
+	}{
+		{"a letter", platform.KeyA, "a", true},
+		{"a letter of another layout", platform.KeyUnknown, "é", true},
+		{"Space", platform.KeySpace, " ", true},
+		{"Return", platform.KeyEnter, "\r", true},
+		{"Tab", platform.KeyTab, "\t", true},
+		{"Backspace", platform.KeyBackspace, "\x7f", true},
+		{"forward delete", platform.KeyDelete, "\uf728", true},
+		{"an arrow", platform.KeyLeft, "\uf702", false},
+		{"Escape", platform.KeyEscape, "\x1b", false},
+		{"Page Down", platform.KeyPageDown, "\uf72d", false},
+		{"F5", platform.KeyF5, "\uf708", false},
+	} {
+		if got := writes(c.key, c.chars); got != c.want {
+			t.Errorf("%s: writes %v, want %v", c.name, got, c.want)
+		}
+	}
+	// AppKit answers the message that hides it.
+	load()
+	withPool(func() {
+		if !sendBool(class("NSCursor"), "respondsToSelector:", uintptr(sel("setHiddenUntilMouseMoves:"))) {
+			t.Error("NSCursor cannot hide the pointer until it moves")
+		}
+	})
+}

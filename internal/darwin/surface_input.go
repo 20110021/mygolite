@@ -253,3 +253,13 @@ func typedChars(chars string) string {
 		return r
 	}, chars)
 }
+
+// writes reports whether a key typing chars writes in a text input, or
+// deletes there, and does not only move its caret.
+func writes(key platform.Key, chars string) bool {
+	switch key {
+	case platform.KeyEnter, platform.KeyTab, platform.KeyBackspace, platform.KeyDelete:
+		return true
+	}
+	return typedChars(chars) != ""
+}

@@ -1646,6 +1646,11 @@ func registerSurfaceClass() {
 			handled := false
 			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: mods, Repeat: sendBool(ev, "isARepeat"), Handled: &handled}
 			withheld := ime && (s.hasMarkedText() || key.Key == platform.KeyBackspace)
+			if text && writes(key.Key, stringOf(send(ev, "characters"))) {
+				// Until it moves, as AppKit's text views do: it would cover
+				// what the user writes.
+				send(class("NSCursor"), "setHiddenUntilMouseMoves:", 1)
+			}
 			if !withheld {
 				s.send(key)
 			}
