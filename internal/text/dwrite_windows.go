@@ -478,9 +478,7 @@ type dwrite struct {
 	drawAdvances []float32
 	drawOffsets  []dwGlyphOffset
 	drawClusters []uint16
-	// hitRuns has shapeText hit test where every run is, for tests.
-	hitRuns bool
-	hit     struct {
+	hit          struct {
 		x, y  float32
 		m     dwHitTestMetrics
 		count uint32
@@ -1249,28 +1247,9 @@ func (e *dwrite) shapeText(text []rune, style Style, spans []Span, width float32
 		lines[i].end = index[min(int(pos), len(u16))]
 	}
 	lefts := make([][]float32, len(lines)) // the left of each run of a line
-	// Hit testing goes over the text up to a run, so asking where each is
-	// takes long texts time that grows with their square. A run of text
-	// that only goes right starts where the advances before it in its line
-	// end: next is the code unit that x is the left of.
-	sums := !e.hitRuns && !rtl && len(objects.objects) == 0 && !slices.Contains(u16, '\t') &&
-		!slices.ContainsFunc(runs, func(r dwRun) bool { return r.rtl })
-	next, x := uint32(0), float32(0)
 	for _, r := range runs {
 		li, _ := slices.BinarySearch(ends, r.pos+1)
 		if li >= len(lines) || int(r.pos+r.n) > len(u16) {
-			continue
-		}
-		if sums && (li == 0 && r.pos == 0 || li > 0 && r.pos == ends[li-1]) {
-			next, x = r.pos, 0
-		}
-		if sums && r.pos == next {
-			run, _ := e.run(layout, u16, r, x, index)
-			lefts[li], lines[li].runs = append(lefts[li], x), append(lines[li].runs, run)
-			for _, a := range r.advances {
-				x += a
-			}
-			next += r.n
 			continue
 		}
 		// A left-to-right run starts where its first glyph's code unit
