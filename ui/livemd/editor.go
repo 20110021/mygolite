@@ -86,6 +86,10 @@ type Options struct {
 	// OnChange runs after each edit the user makes in the editor, not
 	// those the app makes through the document.
 	OnChange func()
+	// OnType runs as the user types: for each character, each new line, and
+	// each step of what an input method composes. Pasting, deleting and
+	// moving the caret are not typing.
+	OnType func()
 	// OnKey is asked about a key pressed in the editor before the editor
 	// acts on it: true takes the key.
 	OnKey func(key ui.Key, mods ui.Modifiers) bool

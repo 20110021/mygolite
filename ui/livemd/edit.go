@@ -19,6 +19,13 @@ func (ed *editor) changed() {
 	}
 }
 
+// types tells the app that the user types.
+func (ed *editor) types() {
+	if ed.opts.OnType != nil {
+		ed.opts.OnType()
+	}
+}
+
 // act notes that the user did something in the text: the marks at the caret
 // show from then on.
 func (ed *editor) act() {

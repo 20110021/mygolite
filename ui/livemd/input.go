@@ -673,6 +673,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 		} else {
 			ed.newline()
 		}
+		ed.types()
 		return true
 	case ui.KeyTab:
 		if m != 0 {

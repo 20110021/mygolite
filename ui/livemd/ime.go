@@ -185,6 +185,9 @@ func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
 	ed.imeEdit, ed.imeStep = false, false
 	ed.reveal, ed.roomy = true, true
 	ed.refresh()
+	if s != "" {
+		ed.types()
+	}
 }
 
 // ReadOnly keeps input methods out of a read-only editor
@@ -239,6 +242,9 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	ed.composeSelected = selected
 	ed.reveal, ed.roomy = true, true
 	ed.refresh()
+	if s != "" {
+		ed.types()
+	}
 }
 
 // UnmarkText leaves what is composed in the text, as it is.
