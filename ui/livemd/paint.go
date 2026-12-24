@@ -72,6 +72,17 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if hung != nil {
 		ed.drawBars(p, hung, ui.Rect{X: r.X, Y: r.Y + lv.key.space, W: r.W, H: r.H - lv.key.space}, x)
 	}
+	rule := lv.ruled()
+	if tr != nil {
+		rule += tr.rule.after(p.Now().Sub(tr.since), ed.motion().Settle).x
+	}
+	if rule > 0 {
+		in := float32(0)
+		if hung != nil {
+			in = hung.x
+		}
+		ed.drawRule(p, lv, x+in, y, x+ed.column(r.W), rule*come*open)
+	}
 	// What is behind code.
 	start := 0
 	for _, rn := range lv.runs {

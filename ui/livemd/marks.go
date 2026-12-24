@@ -75,6 +75,8 @@ type lineInfo struct {
 	indent int
 	// raw says it is the source that shows (sourceview.go).
 	raw bool
+	// rule says it is a line across the text: a thematic break (rule.go).
+	rule bool
 	// image says an image is all there is on the line, and dest is its
 	// address.
 	image bool
@@ -90,7 +92,7 @@ type lineInfo struct {
 
 // same reports whether the line reads as o, wherever in the source it is.
 func (l *lineInfo) same(o *lineInfo) bool {
-	return l.heading == o.heading && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
+	return l.heading == o.heading && l.rule == o.rule && l.body == o.body && l.indent == o.indent && l.image == o.image && l.code == o.code && l.table == o.table && l.last == o.last && len(l.cells) == len(o.cells) && l.dest == o.dest && l.text == o.text && len(l.groups) == len(o.groups) && slices.Equal(l.segments, o.segments) &&
 		slices.EqualFunc(l.levels, o.levels, level.sameAs)
 }
 
@@ -120,6 +122,12 @@ func readLine(md *parser.Document, text string, start int) *lineInfo {
 		switch b.Kind {
 		case parser.Heading:
 			r.readHeading(i, b)
+		case parser.ThematicBreak:
+			if b.Start >= r.start && strings.Trim(r.text[b.Start-r.start:], "*-_ \t\r") == "" {
+				r.rule = true
+				r.put(b.Start, 0, content, 0)
+				r.put(r.end, 0, opening, r.addGroup(r.start, r.end))
+			}
 		case parser.Paragraph, parser.TableCell:
 			in := md.Inlines(i)
 			if b.Kind == parser.Paragraph && len(r.levels) == 0 {

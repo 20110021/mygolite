@@ -22,8 +22,9 @@ type Theme struct {
 	// QuoteBar is the color of the bar beside a quote. The markers of
 	// lists are Muted.
 	QuoteBar style.Color
-	// LinkLine is the color of the line under a link.
-	LinkLine style.Color
+	// LinkLine is the color of the line under a link, and Rule that of the
+	// line a thematic break is.
+	LinkLine, Rule style.Color
 	// CodeFont is the family of code, CodeSize its size beside the
 	// text's, Code its color and CodeBackground what is behind it.
 	CodeFont             string
@@ -49,7 +50,7 @@ type HeadingStyle struct {
 
 var defaultTheme = Theme{
 	Match: style.Palette.Text.Alpha(0.12), MatchCurrent: style.Palette.Text, MatchText: style.Palette.Background,
-	QuoteBar: style.Palette.TextMuted.Alpha(0.35), LinkLine: style.Palette.TextMuted.Alpha(0.6),
+	QuoteBar: style.Palette.TextMuted.Alpha(0.35), LinkLine: style.Palette.TextMuted.Alpha(0.6), Rule: style.Palette.TextMuted.Alpha(0.35),
 	Text: style.Palette.Text, Mark: style.Palette.TextMuted.Alpha(0.6),
 	Caret: style.Palette.Text, Selection: style.Palette.Selection, Muted: style.Palette.TextMuted,
 	CaretWidth: 1.75,
@@ -83,7 +84,7 @@ func (t Theme) resolve() Theme {
 		def style.Color
 	}{
 		{&t.Mark, d.Mark}, {&t.Heading, t.Text}, {&t.Caret, d.Caret}, {&t.Selection, d.Selection},
-		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.LinkLine, d.LinkLine}, {&t.Code, d.Code},
+		{&t.Muted, d.Muted}, {&t.QuoteBar, d.QuoteBar}, {&t.LinkLine, d.LinkLine}, {&t.Rule, d.Rule}, {&t.Code, d.Code},
 		{&t.Match, d.Match}, {&t.MatchCurrent, d.MatchCurrent}, {&t.MatchText, d.MatchText}, {&t.CodeBackground, d.CodeBackground}, {&t.CodeBlock, defaultCodeBlock},
 	} {
 		if !c.c.IsSet() {

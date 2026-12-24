@@ -76,6 +76,8 @@ func TestReadLine(t *testing.T) {
 		{"好~谢谢~再见 ~a~ ~~~b~~~", "好~谢谢~再见 ~a~ ~~~b~~~"}, // prose has one
 		{"~~跨\n行~~", "<d>跨</d>\n<d>行</d>"},
 		{"---\ntitle: **x**\n---\n\n*a*", "---\ntitle: **x**\n---\n\n<e>a</e>"},
+		{"一\n\n---\n二\n\n* * *\n***", "一\n\n\n二\n\n\n"},
+		{"> ___\n- ***\n一\n---", "> \n- \nhh:一\n---"},
 		{"a\rb\n**c**\r\nd", "ab\n<s>c</s>\nd"},
 	} {
 		if got := render(c.src); got != c.want {
@@ -119,7 +121,7 @@ func TestReadLineRandom(t *testing.T) {
 					if seg.end <= from {
 						t.Fatalf("%q line %d: %+v", src, p, info.segments)
 					}
-					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && strings.Trim(cut, "*_`#~ \t\r") != "" {
+					if cut := string(runes[from:seg.end]); seg.hides(revealed{-1, -1, -1}) && strings.Trim(cut, "*_`#~- \t\r") != "" {
 						t.Fatalf("%q line %d hides %q", src, p, cut)
 					}
 					from = seg.end
@@ -134,7 +136,7 @@ func TestReadLineRandom(t *testing.T) {
 
 func TestSetextUnderlineIsFaint(t *testing.T) {
 	d := NewDocument("a\n===\n\n===\n\n---")
-	for p, want := range []role{content, faint, content, content, content, content} {
+	for p, want := range []role{content, faint, content, content, content, opening} {
 		s, at := d.text.line(p)
 		if info := readLine(d.parsed(), s, at); s != "" && info.segments[0].role != want {
 			t.Errorf("line %d, %q: role %d, want %d", p, s, info.segments[0].role, want)

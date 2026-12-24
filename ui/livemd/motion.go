@@ -259,6 +259,9 @@ type turn struct {
 	was float32
 	// lead says the marks of its lead come or go too.
 	lead bool
+	// rule is how far from there the line is on its way to be a rule, or to
+	// be its source.
+	rule spring
 	// ghosts are the runes deleted that still show, the last deleted last.
 	ghosts []ghost
 	// in is how far from its place the last marker of its lead was, as
@@ -296,6 +299,14 @@ func (ed *editor) newTurn(old, lv *lineView) *turn {
 			tr = &turn{from: old}
 		}
 		tr.lead = true
+	}
+	if old.t != nil && old.key.gen == lv.key.gen && !ed.still {
+		if s := ed.goesOn(old, func(t *turn) spring { return t.rule }, old.ruled(), lv.ruled()); s != (spring{}) {
+			if tr == nil {
+				tr = &turn{from: old}
+			}
+			tr.rule = s
+		}
 	}
 	a, ok1 := old.t.(*hungText)
 	b, ok2 := lv.t.(*hungText)
