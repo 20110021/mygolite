@@ -52,7 +52,7 @@ func (ed *editor) edit(fn func()) {
 
 // insert replaces the selection with s, as typing does.
 func (ed *editor) insert(s string) {
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		return
 	}
 	s = normalizeNewlines(s)
@@ -68,7 +68,7 @@ func (ed *editor) insert(s string) {
 
 // deleteRange deletes the runes from a to z.
 func (ed *editor) deleteRange(a, z int, typing bool) {
-	if a != z && !ed.opts.ReadOnly {
+	if a != z && !ed.readOnly {
 		ed.erase(min(a, z), max(a, z), typing)
 	}
 }
@@ -169,7 +169,7 @@ func (ed *editor) canCommand(name string) bool {
 	case "selectAll":
 		return true
 	}
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		return false
 	}
 	switch name {

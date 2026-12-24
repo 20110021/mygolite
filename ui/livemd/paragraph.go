@@ -234,7 +234,7 @@ func (ed *editor) joinNext() bool {
 // within a line is a tab.
 func (ed *editor) indentParagraphs(out bool) bool {
 	in := ed.doc.indent
-	if ed.opts.ReadOnly || in == IndentNone || in == IndentAuto && out {
+	if ed.readOnly || in == IndentNone || in == IndentAuto && out {
 		return false
 	}
 	a, z := ed.selection()

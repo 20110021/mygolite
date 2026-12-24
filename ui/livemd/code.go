@@ -188,7 +188,7 @@ func (ed *editor) codeTab(out bool) bool {
 	if to > from && z == ed.text.paraStart(to) {
 		to--
 	}
-	if ed.opts.ReadOnly || ed.codeAt(from).code != codeBody || ed.codeAt(to).code != codeBody {
+	if ed.readOnly || ed.codeAt(from).code != codeBody || ed.codeAt(to).code != codeBody {
 		return false
 	}
 	if from == to && !out {
@@ -242,7 +242,7 @@ func (ed *editor) leaveCode() bool {
 		return false // more of the line is below
 	}
 	if next >= n {
-		if ed.opts.ReadOnly {
+		if ed.readOnly {
 			return false
 		}
 		ed.replace(ed.text.Len(), ed.text.Len(), "\n", false)

@@ -43,7 +43,7 @@ func (ed *editor) restartBlink() {
 // blinks reports whether the caret blinks: the editor has the focus, can
 // be edited, and its window is drawn active.
 func (ed *editor) blinks() bool {
-	return ed.focused && !ed.opts.ReadOnly && ed.active != nil && ed.active.Peek()
+	return ed.focused && !ed.readOnly && ed.active != nil && ed.active.Peek()
 }
 
 // blinkTurn shows or hides the caret, and waits for the next turn.

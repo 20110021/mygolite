@@ -191,7 +191,7 @@ func (ed *editor) paintKeyOf(i int, lv *lineView) paintKey {
 	}
 	// Where the source is folded away as the document opens there is no place
 	// for the caret.
-	if away := ed.quiet && lv.key.folds; !away && ed.focused && !ed.opts.ReadOnly && a == z && ed.caret >= ps && ed.caret <= pe && ed.blinkOn && (ed.active == nil || ed.active.Peek()) {
+	if away := ed.quiet && lv.key.folds; !away && ed.focused && !ed.readOnly && a == z && ed.caret >= ps && ed.caret <= pe && ed.blinkOn && (ed.active == nil || ed.active.Peek()) {
 		k.caret = ed.caret - ps
 	}
 	return k

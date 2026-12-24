@@ -70,7 +70,7 @@ func isCode(md *parser.Document, start, end int) bool {
 
 // newline is what Enter does.
 func (ed *editor) newline() {
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		return
 	}
 	a, z := ed.selection()

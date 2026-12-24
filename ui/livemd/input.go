@@ -371,7 +371,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 				ed.moveTo(pe, text.Downstream, shift)
 				return true
 			case ui.KeyK:
-				if ed.opts.ReadOnly {
+				if ed.readOnly {
 					return true
 				}
 				if pe == ed.caret && pe < ed.text.Len() {
@@ -390,6 +390,9 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 	n := ed.text.Len()
 	if key != ui.KeyUp && key != ui.KeyDown && key != ui.KeyPageUp && key != ui.KeyPageDown {
 		defer func() { ed.hasDesired = false }()
+	}
+	if ed.readOnly && ed.readKey(key, mods) {
+		return true
 	}
 	switch key {
 	case ui.KeyLeft, ui.KeyRight:
@@ -539,7 +542,7 @@ func (ed *editor) keyDown(key ui.Key, mods ui.Modifiers) bool {
 			}
 		}
 	}
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		return false
 	}
 	ps := ed.text.paraStart(ed.caretPara())
@@ -643,7 +646,7 @@ func (ed *editor) visualFrom(i, dir int) (int, bool) {
 // menu builds the editor's context menu.
 func (ed *editor) menu(m *ui.Menu) {
 	a, z := ed.selection()
-	ro := ed.opts.ReadOnly
+	ro := ed.readOnly
 	m.Item("Cut").Shortcut(ui.Cmd, ui.KeyX).Disabled(ro || a == z).OnClick(func() { ed.editCommand("cut") })
 	m.Item("Copy").Shortcut(ui.Cmd, ui.KeyC).Disabled(a == z).OnClick(func() { ed.editCommand("copy") })
 	m.Item("Paste").Shortcut(ui.Cmd, ui.KeyV).Disabled(ro).OnClick(func() { ed.editCommand("paste") })

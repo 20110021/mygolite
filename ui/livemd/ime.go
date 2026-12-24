@@ -158,7 +158,7 @@ func (ed *editor) MarkedRange() (ui.TextInputRange, bool) {
 // the selection, or of range r of the text with the composition, as an
 // input method replaces what it read, or an accent the letter before it.
 func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		return
 	}
 	ed.sync()
@@ -189,7 +189,7 @@ func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
 
 // ReadOnly keeps input methods out of a read-only editor
 // (ui.TextInputOptions), which still copies and selects.
-func (ed *editor) ReadOnly() bool { return ed.opts.ReadOnly }
+func (ed *editor) ReadOnly() bool { return ed.readOnly }
 
 // NoInputMethod lets input methods compose in the editor.
 func (ed *editor) NoInputMethod() bool { return false }
@@ -198,7 +198,7 @@ func (ed *editor) NoInputMethod() bool { return false }
 // or of the selection, or of range r of the text with the composition,
 // its selection selected in it.
 func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.TextInputRange) {
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		return
 	}
 	ed.sync()

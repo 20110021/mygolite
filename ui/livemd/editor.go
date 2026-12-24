@@ -35,8 +35,11 @@ type Options struct {
 	// the window is resized.
 	FontSizeFunc  func() float32
 	LineCharsFunc func() int
-	// ReadOnly shows the text without letting the user change it.
-	ReadOnly bool
+	// ReadOnly shows the text without letting the user change it: it can be
+	// selected and copied, and the keys scroll. ReadOnlyFunc, if set, says so
+	// instead, and is asked again whenever what it reads changes.
+	ReadOnly     bool
+	ReadOnlyFunc func() bool
 	// Theme sets how the text looks.
 	Theme Theme
 	// Motion returns how softly things move, asked as they do; nil is the
@@ -163,8 +166,10 @@ type editor struct {
 	// quiet says that the user has done nothing in the text yet: a document
 	// opens to be read, without the marks where its caret happens to be.
 	quiet bool
-	// source says that the source shows (Options.SourceFunc).
-	source bool
+	// source says that the source shows (Options.SourceFunc), and readOnly
+	// that the user cannot change it, which pager scrolls for the keys.
+	source, readOnly bool
+	pager            pager
 
 	// An input method's composition at the caret, its caret composeCaret
 	// runes in, and composeSelected what it selects in it, in UTF-16
@@ -239,6 +244,11 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if f := ed.opts.SourceFunc; f != nil {
 		ed.source = ui.Untrack(f)
 	}
+	if ed.opts.ReadOnlyFunc == nil {
+		ro := ed.opts.ReadOnly
+		ed.opts.ReadOnlyFunc = func() bool { return ro }
+	}
+	ed.readOnly = ui.Untrack(ed.opts.ReadOnlyFunc)
 	ui.Untrack(ed.setLook) // and again as lines are measured
 	if f := ed.opts.ImageDirFunc; f != nil {
 		ed.pics.dir = ui.Untrack(f)
@@ -282,7 +292,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		ed.restartBlink()
 		ed.refresh()
 	})
-	if ed.opts.OnImages != nil && !ed.opts.ReadOnly {
+	if ed.opts.OnImages != nil {
 		ed.takeImages(el)
 	}
 	el.ContextMenu(ed.menu)
@@ -291,6 +301,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 		madeEditor(ed)
 	}
 	ed.glideLoop, ed.cover.loop, ed.pics.loop = ui.OnFrame(ed.glideStep), ui.OnFrame(ed.coverStep), ui.OnFrame(ed.openStep)
+	ed.pager.loop = ui.OnFrame(ed.pageStep)
 	// The editor follows its document.
 	ui.Effect(func() {
 		doc.track()
@@ -305,6 +316,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	if f := ed.opts.LineCharsFunc; f != nil {
 		ui.Watch(f, func(n, _ int) { ed.setSize(ed.opts.FontSize, n) })
 	}
+	ui.Watch(ed.opts.ReadOnlyFunc, func(on, _ bool) { ed.setReadOnly(on) })
 	if f := ed.opts.SourceFunc; f != nil {
 		ui.Watch(f, func(on, _ bool) { ed.setSource(on) })
 	}
@@ -562,7 +574,7 @@ func (ed *editor) setRevealAt() {
 	switch {
 	case hidden:
 		ed.revealAt = at
-	case !ed.focused || ed.opts.ReadOnly || ed.quiet:
+	case !ed.focused || ed.readOnly || ed.quiet:
 		ed.revealAt = -1
 	case !ed.dragging:
 		ed.revealAt = ed.text.byteOf(ed.caret)
@@ -770,7 +782,7 @@ func (ed *editor) access(n *platform.AccessNode) {
 	n.Value = ed.text.String()
 	n.SelStart, n.SelEnd = ed.selection()
 	n.States |= platform.AccessMultiline
-	if ed.opts.ReadOnly {
+	if ed.readOnly {
 		n.States |= platform.AccessReadOnly
 	}
 	if ed.text.Len() == 0 {

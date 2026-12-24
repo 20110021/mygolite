@@ -182,7 +182,8 @@ func (ed *editor) pasteImages() bool {
 }
 
 // takeImages has the editor take images dragged from other apps, a line
-// showing between which lines they would go, but for plain text.
+// showing between which lines they would go, but for plain text and where
+// nothing may change.
 func (ed *editor) takeImages(el ui.Element) {
 	el.OnFileDragMove(func(at ui.Point) { ed.setGap(ed.gapAt(at)) })
 	el.OnFileDragOver(func(over bool) {
@@ -204,15 +205,16 @@ func (ed *editor) takeImages(el ui.Element) {
 		el.Focus()
 		ed.opts.OnImages(Images{Files: files, Place: p})
 	}
-	take := func(plain bool) {
-		if plain {
+	take := func(none bool) {
+		if none {
 			el.OnFileDrop(nil)
 		} else {
 			el.OnFileDrop(drop)
 		}
 	}
-	take(ui.Untrack(ed.doc.Plain))
-	ui.Watch(ed.doc.Plain, func(plain, _ bool) { take(plain) })
+	none := func() bool { return ed.doc.Plain() || ed.opts.ReadOnlyFunc() }
+	take(ui.Untrack(none))
+	ui.Watch(none, func(on, _ bool) { take(on) })
 }
 
 // gapAt returns the line that what is dropped at p goes before, or how many
