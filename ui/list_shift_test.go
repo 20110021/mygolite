@@ -161,3 +161,19 @@ func TestGlideRowsAllOrNone(t *testing.T) {
 		t.Errorf("the rows after those that came show %v below those before them, want 200", b-a)
 	}
 }
+
+// A row that items come before is shown where they put it, not where it was.
+func TestRevealAsRowsComeBefore(t *testing.T) {
+	m := newShiftList(t, 100)
+	m.l.ScrollBy(2000)
+	m.tt.Frame()
+	if y := m.at(59); y != 360 {
+		t.Fatalf("row 59 shows at %v, want 360, the last in view", y)
+	}
+	m.ids.Set(append(append(ints(59), 1000), ints(100)[59:]...))
+	m.l.Reveal(60, 0, 40)
+	m.tt.Frame()
+	if y := m.at(59); y != 360 {
+		t.Errorf("with a row before it, it shows at %v, want 360", y)
+	}
+}

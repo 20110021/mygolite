@@ -1764,7 +1764,8 @@ func (v *virtual[T, K]) showPart(i int, y, h, t float32) bool {
 	H := float64(v.h)
 	gap := float64(v.gap)
 	top := v.top(i) - v.top(v.anchor) - v.off
-	if row := v.rows[v.keyOf(v.at(i))]; row != nil && row.pass != 0 && v.fixed == 0 {
+	if row := v.rows[v.keyOf(v.at(i))]; row != nil && row.pass != 0 && row.i == i && v.fixed == 0 {
+		// Where it is, unless items came or went before it since.
 		top = float64(v.e.n(row.node).y - t)
 	}
 	a, b := top+float64(y), top+float64(y+h)
