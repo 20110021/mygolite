@@ -605,6 +605,55 @@ func TestDocumentSaveTypes(t *testing.T) {
 	}
 }
 
+// TestDocumentReopen opens the files the app says as it starts, in order and
+// once, without a word of those that are gone; asked to open a file, it opens
+// that alone.
+func TestDocumentReopen(t *testing.T) {
+	a, b, c := writeTemp(t, "a.txt", "a"), writeTemp(t, "b.txt", "b"), writeTemp(t, "c.log", "c")
+	gone := filepath.Join(t.TempDir(), "gone.txt")
+	said := answer("OK")
+	if len(docKinds()) == 0 {
+		// The app starts its documents with the first kind of them.
+		started := make(chan struct{})
+		testDocs(t, DocumentsOptions[string]{
+			Types:  []DocumentType{{Name: "First " + t.Name(), Extensions: []string{"first"}}},
+			Reopen: func() []string { close(started); return nil },
+		})
+		<-started
+	}
+	for _, tt := range []struct{ pending, want []string }{
+		{nil, []string{a, b}},
+		{[]string{c}, []string{c}},
+	} {
+		// The first kind of an extension opens its files: another for each.
+		ds := recoveryDocsOf(t, DocumentsOptions[string]{
+			Autosave: AutosaveOff,
+			Types:    []DocumentType{{Name: "Text " + t.Name(), Extensions: []string{strings.TrimPrefix(filepath.Ext(tt.want[0]), ".")}}},
+			Reopen:   func() []string { return []string{a, gone, b} },
+		})
+		docRegistry.Lock()
+		docRegistry.pending = tt.pending
+		docRegistry.Unlock()
+		onMain(startDocuments)
+		waitFor(t, "the documents", func() bool { return len(ds.Documents()) >= len(tt.want) })
+		onMain(startDocuments) // as another kind of documents has it
+		time.Sleep(20 * time.Millisecond)
+		var got []string
+		for _, d := range ds.Documents() {
+			got = append(got, d.Path())
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("asked for %q it opened %q, want %q", tt.pending, got, tt.want)
+		}
+		for _, d := range ds.Documents() {
+			onMain(d.Window().destroy)
+		}
+	}
+	if len(said.all()) != 0 {
+		t.Errorf("said %q", said.all())
+	}
+}
+
 // TestDocumentReplaceAsks has nobody asked yet about the file a document
 // would replace: one with the name of an untitled document in the folder
 // it moves to, or with the extension added to the name a dialog gave.

@@ -101,6 +101,11 @@ type DocumentsOptions[T any] struct {
 	// documents to open, or (macOS) when its Dock icon is clicked while
 	// it has no windows.
 	NoUntitled bool
+	// Reopen, if set, returns the files to open as the app starts without
+	// being asked to open any, as those that were open when it last quit;
+	// the last one is in front. Those that do not open, as they are gone,
+	// are left out without a word. It runs once, off the main thread.
+	Reopen func() []string
 }
 
 // Documents opens, creates and keeps track of the documents of one kind,
@@ -158,6 +163,7 @@ func NewDocuments[T any](opts DocumentsOptions[T]) *Documents[T] {
 		autosaveDelay: opts.AutosaveDelay,
 		askOnQuit:     opts.AskOnQuit,
 		noUntitled:    opts.NoUntitled,
+		reopen:        opts.Reopen,
 		create: func(content any, name string) (*docBase, error) {
 			v, _ := content.(T)
 			return &ds.newDocument(v, name).docBase, nil
@@ -802,6 +808,7 @@ type docKindConfig struct {
 	autosaveDelay time.Duration
 	askOnQuit     bool
 	noUntitled    bool
+	reopen        func() []string
 	// create makes a document with content, untitled with name; read
 	// reads a content, and readRecovery one from a recovery copy; empty is
 	// the content of a new document.

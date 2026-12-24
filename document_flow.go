@@ -89,20 +89,39 @@ func registerDocKind(k *docKind) {
 }
 
 // startDocuments runs once the app delivered the files it started with:
-// it restores the documents left unsaved, opens those it was asked to,
-// or else makes an untitled document.
+// it restores the documents left unsaved, opens those it was asked to or,
+// asked for none, those the app opens again, or else makes an untitled
+// document.
 func startDocuments() {
 	docRegistry.Lock()
 	docRegistry.launched = true
 	pending := docRegistry.pending
 	docRegistry.pending = nil
 	docRegistry.Unlock()
+	// Whether it opens files again is settled now, once.
+	kinds := docKinds()
+	reopen := make([]func() []string, len(kinds))
+	for i, k := range kinds {
+		k.mu.Lock()
+		reopen[i], k.reopen = k.reopen, nil
+		k.mu.Unlock()
+	}
 	go func() {
 		for _, k := range docKinds() {
 			k.restore()
 		}
 		for _, p := range pending {
 			openFileOfKind(p)
+		}
+		for i, k := range kinds {
+			if reopen[i] == nil || len(pending) > 0 {
+				continue
+			}
+			for _, p := range reopen[i]() {
+				if _, err := k.open(p); err != nil {
+					log.Printf("mygo: documents: not opened again: %v", err)
+				}
+			}
 		}
 		if k := defaultDocKind(); k != nil && !k.noUntitled && len(allDocuments()) == 0 {
 			k.newUntitled()
