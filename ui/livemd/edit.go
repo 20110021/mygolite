@@ -131,9 +131,9 @@ func (ed *editor) editCommand(name string) bool {
 	a, z := ed.selection()
 	switch name {
 	case "copy":
-		ed.c.Clipboard().SetText(ed.text.Slice(a, z).String())
+		ed.c.Clipboard().SetData(ed.copied(a, z))
 	case "cut":
-		ed.c.Clipboard().SetText(ed.text.Slice(a, z).String())
+		ed.c.Clipboard().SetData(ed.copied(a, z))
 		ed.deleteRange(a, z, false)
 	case "delete":
 		ed.deleteRange(a, z, false)
