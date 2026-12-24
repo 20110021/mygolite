@@ -47,7 +47,7 @@ func (ed *editor) edit(fn func()) {
 	ed.doc.unlock()
 	ed.affinity = text.Downstream
 	ed.hasDesired = false
-	ed.reveal = true
+	ed.reveal, ed.roomy = true, true
 	ed.sync()
 	if ed.doc.version != before {
 		ed.changed()

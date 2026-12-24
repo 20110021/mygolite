@@ -183,6 +183,9 @@ func (ed *editor) glideOn(f ui.Frame) bool {
 	}
 	lv := ed.view(i, ed.width)
 	y, h := ed.caretPart(i, lv, ed.whole)
+	if s := ed.searching(); s == nil || s.at() < 0 {
+		y, h = ed.withRoom(y, h, 0)
+	}
 	need, ok := ed.outOfView(i, y, h)
 	at, _ := ed.rowTop(i)
 	ed.wholeY = at

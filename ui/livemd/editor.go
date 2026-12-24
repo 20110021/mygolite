@@ -28,6 +28,11 @@ type Options struct {
 	// PaddingY that above and below the text.
 	MaxWidth           float32
 	PaddingX, PaddingY float32
+	// RoomAbove and RoomBelow are how many lines the caret keeps from the
+	// top and the bottom of what shows as the user types or moves it with
+	// the keys, up to a quarter of the editor's height. The text scrolls
+	// up from the bottom by as much at its end.
+	RoomAbove, RoomBelow float32
 	// FontSizeFunc, if set, returns FontSize instead, and LineCharsFunc
 	// how many Chinese characters a line takes at the most instead of
 	// MaxWidth, 0 for all there is room for. They are asked again whenever
@@ -133,10 +138,14 @@ type editor struct {
 	reveal        bool // scroll the caret into view
 	// revealSoft glides there: the user moved the caret.
 	revealSoft bool
-	slide      slide
-	glideLoop  *ui.FrameLoop
-	cover      cover
-	pics       pictures
+	// roomy says that the caret is to have room around it (room.go): the
+	// user typed, or moved it with the keys.
+	roomy     bool
+	tail      ui.Element // the row below the last line's
+	slide     slide
+	glideLoop *ui.FrameLoop
+	cover     cover
+	pics      pictures
 	// left are the carets that fade where they were, the last last, and
 	// arrived is when the caret came to its line, or zero (flow.go).
 	left    []leftCaret
@@ -275,7 +284,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	ed.text, ed.version, ed.selVersion = doc.text, doc.version, doc.selVersion
 	ed.anchor, ed.caret = doc.anchor, doc.caret
 	ed.ids = ed.newIDs(ed.text.ParagraphCount())
-	ed.items = ui.NewSignalFunc(ed.ids, func(a, b []uint64) bool { return false }).OwnedWrite() // synced as the document changes
+	ed.items = ui.NewSignalFunc(ed.rowIDs(ed.ids), func(a, b []uint64) bool { return false }).OwnedWrite() // synced as the document changes
 	ed.list = ui.List(ed.items, func(id uint64) uint64 { return id }, ed.mount).
 		EstimatedRowHeight(ed.look.rowHeight()).RowStyle(rowStyle).
 		HoldRow(ed.heldLine).
@@ -428,6 +437,9 @@ func (ed *editor) setSize(font float32, chars int) {
 	ed.look = ed.lookOf(ed.theme)
 	ed.lookGen++
 	ed.list.EstimatedRowHeight(ed.look.rowHeight())
+	if ed.tail.Valid() {
+		ed.tail.Relayout()
+	}
 	ed.slide.id, ed.hasDesired = 0, false // the caret is elsewhere at once
 	ed.refresh()
 }
@@ -471,6 +483,10 @@ func (ed *editor) index(id uint64) (int, bool) {
 // mount makes the row of a line, as it comes into view.
 func (ed *editor) mount(id uint64, r ui.ListRow) {
 	el := r.Element()
+	if id == tailID {
+		ed.mountTail(el)
+		return
+	}
 	lv := ed.views[id]
 	if lv == nil {
 		lv = &lineView{id: id, shown: paintKey{caret: -1}}
@@ -510,7 +526,7 @@ func (ed *editor) sync() {
 	d := ed.doc
 	edited := d.version != ed.version
 	if edited {
-		defer ed.makeWay(wayLines*ed.look.rowHeight() + 1)()
+		defer ed.makeWay(ed.mostWay())()
 		old := ed.text
 		c, ok := d.since(ed.version)
 		if d.reloaded > ed.version && ed.width > 0 {
@@ -551,14 +567,14 @@ func (ed *editor) sync() {
 		ed.reveal = true
 		// With an edit, as undo's, the list holds the caret's line as the
 		// text changes around it.
-		ed.revealHeld = edited
+		ed.revealHeld, ed.roomy = edited, edited
 	}
 	ed.refresh()
 }
 
 func (ed *editor) setIDs(ids []uint64) {
 	ed.ids, ed.where = ids, nil
-	ed.items.Set(ids)
+	ed.items.Set(ed.rowIDs(ids))
 }
 
 // moveIDs keeps the ids of the lines c, made to the text old, left.
@@ -576,7 +592,7 @@ func (ed *editor) moveIDs(old source, c change) {
 		at = a
 	}
 	gone, come := oldLines-1, newLines-1
-	ids := make([]uint64, 0, len(ed.ids)+come-gone)
+	ids := make([]uint64, 0, len(ed.ids)+come-gone+1) // and rowIDs'
 	ids = append(ids, ed.ids[:at]...)
 	ids = append(ids, ed.newIDs(come)...)
 	if at == a+1 && gone == 0 && come == 1 {
@@ -634,13 +650,21 @@ func (ed *editor) refresh() {
 		ed.revealHeld = false
 		if lv := ed.view(i, ed.width); !held {
 			y, h := ed.caretPart(i, lv, soft && ed.whole)
+			var seen, room float32 // from where, and how high, in all of the view
 			if s := ed.searching(); s != nil && s.at() >= 0 {
 				// A match shows with some of the text around it.
-				room := max(0, min(matchRoom, (ed.el.LayoutBounds().H-h)/3))
-				y, h = y-room, h+2*room
+				around := max(0, min(matchRoom, (ed.el.LayoutBounds().H-h)/3))
+				y, h = y-around, h+2*around
+				seen, room = y, h
 				ed.uncover(i, lv)
+			} else {
+				seen, room = ed.withRoom(y, h, 0)
+				y, h = ed.withRoom(y, h, ed.opts.PaddingY) // of which the list keeps clear
 			}
-			if !soft || !ed.glide(i, y, h) {
+			switch need, ok := ed.outOfView(i, seen, room); {
+			case ok && need == 0 && !ed.roomy:
+				// A click leaves the text where it is, near an edge too.
+			case !soft || !ed.glide(i, seen, room):
 				ed.list.Reveal(i, y, h)
 			}
 		}
@@ -772,6 +796,7 @@ func (ed *editor) setSel(anchor, caret int, affinity text.Affinity) {
 	ed.quiet = false
 	ed.slide.typed, ed.typed, ed.wrote = false, typed{}, typed{}
 	ed.reveal, ed.revealSoft, ed.whole = true, true, !ed.dragging && !ed.pointing
+	ed.roomy = ed.whole
 	ed.restartBlink()
 	ed.refresh()
 }

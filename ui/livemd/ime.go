@@ -183,7 +183,7 @@ func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
 	}
 	ed.dropCompose()
 	ed.imeEdit, ed.imeStep = false, false
-	ed.reveal = true
+	ed.reveal, ed.roomy = true, true
 	ed.refresh()
 }
 
@@ -233,11 +233,11 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	n := ui.UTF16Len(s)
 	selected.Start = ui.UTF16Len(s[:ui.UTF16ByteOffset(s, max(0, min(selected.Start, n)))])
 	selected.End = ui.UTF16Len(s[:ui.UTF16ByteOffset(s, max(0, min(selected.End, n)))])
-	defer ed.makeWay(wayLines*ed.look.rowHeight() + 1)()
+	defer ed.makeWay(ed.mostWay())()
 	ed.setCompose(s, utf8.RuneCountInString(s[:ui.UTF16ByteOffset(s, selected.End)]))
 	ed.restartBlink() // as typing does
 	ed.composeSelected = selected
-	ed.reveal = true
+	ed.reveal, ed.roomy = true, true
 	ed.refresh()
 }
 
