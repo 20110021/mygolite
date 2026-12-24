@@ -322,23 +322,23 @@ func TestImageSource(t *testing.T) {
 // The caret going to an image by the keys brings its picture into view, also
 // one that loads after it came, but not once the user has scrolled.
 func TestPictureShowsWithCaret(t *testing.T) {
-	const line = 20
+	const line = 60 // far enough down to scroll either way
 	src := strings.Repeat("前文\n", line) + "![](a.png)\n\n" + strings.Repeat("后文\n", 30)
 	// below returns how far the picture's end is out of view.
 	below := func(ed *editor) float32 {
 		at, _ := ed.rowTop(line)
 		return at + ed.view(line, ed.width).h - 400
 	}
-	setup := func(size int) (*ui.Tester, *editor, string) {
+	setup := func(size int, name string) (*ui.Tester, *editor, string) {
 		dir := t.TempDir()
-		writePicture(t, filepath.Join(dir, "a.png"), size, size/2)
+		writePicture(t, filepath.Join(dir, name), size, size/2)
 		tt, ed := newTester(t, src, Options{ImageDirFunc: func() string { return dir }})
 		ed.doc.SetSelection(ed.text.paraStart(line-1), ed.text.paraStart(line-1))
 		tt.Frame()
 		return tt, ed, dir
 	}
 	// Loaded before.
-	tt, ed, _ := setup(1200)
+	tt, ed, _ := setup(1200, "a.png")
 	for range 3 {
 		settlePictures(t, tt, ed)
 	}
@@ -351,7 +351,7 @@ func TestPictureShowsWithCaret(t *testing.T) {
 		t.Errorf("the picture ends %v below the view", y)
 	}
 	// A click there leaves the view.
-	tt, ed, _ = setup(1200)
+	tt, ed, _ = setup(1200, "a.png")
 	for range 3 {
 		settlePictures(t, tt, ed)
 	}
@@ -365,24 +365,26 @@ func TestPictureShowsWithCaret(t *testing.T) {
 		t.Errorf("a click on line %d takes the picture from %v to %v", ed.caretPara(), was, y)
 	}
 	// Loading late, and with the user gone.
-	for _, scroll := range []float32{0, 80} {
-		tt, ed, dir := setup(1200)
-		pic := filepath.Join(dir, "a.png")
-		if err := os.Rename(pic, pic+"x"); err != nil {
-			t.Fatal(err)
-		}
+	for _, scroll := range []float32{0, 80, -80} {
+		tt, ed, dir := setup(1200, "later.png")
 		tt.Key(0, ui.KeyDown)
 		for range 3 {
 			settlePictures(t, tt, ed)
 		}
-		if err := os.Rename(pic+"x", pic); err != nil {
+		if p := ed.view(line, ed.width).key.pic; !p.ready || p.shown.err == nil {
+			t.Fatal("the picture is there already")
+		}
+		if err := os.Rename(filepath.Join(dir, "later.png"), filepath.Join(dir, "a.png")); err != nil {
 			t.Fatal(err)
 		}
-		if scroll > 0 {
-			ed.list.ScrollBy(-scroll)
-			tt.Frame()
-		}
 		was, _ := ed.rowTop(line)
+		ed.list.ScrollBy(scroll)
+		tt.Frame()
+		at, _ := ed.rowTop(line)
+		if abs32(was-at-scroll) > 1 {
+			t.Fatalf("scrolling by %v goes from %v to %v", scroll, was, at)
+		}
+		was = at
 		ed.checkPictures()
 		settlePictures(t, tt, ed)
 		settle(tt)
@@ -392,8 +394,8 @@ func TestPictureShowsWithCaret(t *testing.T) {
 		if y := below(ed); scroll == 0 && abs32(y) > 1 {
 			t.Errorf("a picture loaded late ends %v below the view", y)
 		}
-		if at, _ := ed.rowTop(line); scroll > 0 && abs32(at-was) > 1 {
-			t.Errorf("the view goes from %v to %v though the user scrolled", was, at)
+		if at, _ := ed.rowTop(line); scroll != 0 && abs32(at-was) > 1 {
+			t.Errorf("scrolled by %v, the view goes from %v to %v as the picture loads", scroll, was, at)
 		}
 	}
 }
