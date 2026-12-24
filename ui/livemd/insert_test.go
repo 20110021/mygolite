@@ -1,6 +1,7 @@
 package livemd
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -76,7 +77,7 @@ func TestImageAddress(t *testing.T) {
 		md.Set(src)
 		in := readLine(md, src, 0)
 		files, err := pictureFiles("/d", in.dest)
-		if !in.image || err != nil || !slices.Contains(files, "/d/images/"+name) {
+		if !in.image || err != nil || !slices.Contains(files, filepath.FromSlash("/d/images/"+name)) {
 			t.Errorf("%q is %s: %v, %q", name, src, in.image, files)
 		}
 	}
@@ -116,17 +117,18 @@ func TestPasteImages(t *testing.T) {
 func TestDropImages(t *testing.T) {
 	tt, ed, got := imagesTester(t, "一\n二\n三")
 	b := ed.rows[ed.ids[1]].el.LayoutBounds()
-	was := tt.Image().RGBAAt(100, int(b.Y))
+	line := int(b.Y) + 1 // within it, wherever the row starts
+	was := tt.Image().RGBAAt(100, line)
 	if !tt.DragFiles(ui.Point{X: 100, Y: b.Y + 2}) || ed.gap != 1 {
 		t.Fatalf("files dragged go before line %d", ed.gap)
 	}
 	tt.Frame()
-	if tt.Image().RGBAAt(100, int(b.Y)) == was {
+	if tt.Image().RGBAAt(100, line) == was {
 		t.Error("no line shows where they go")
 	}
 	tt.DropFiles(ui.Point{X: 100, Y: b.Y + 2}, "/a.png", "/b.txt")
 	tt.Frame()
-	if ed.gap != -1 || tt.Image().RGBAAt(100, int(b.Y)) != was {
+	if ed.gap != -1 || tt.Image().RGBAAt(100, line) != was {
 		t.Error("the line stays after the drop")
 	}
 	tt.DropFiles(ui.Point{X: 100, Y: 390}, "/a.png", "/c.jpg")

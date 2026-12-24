@@ -130,7 +130,7 @@ func TestTypingLeavesTheRest(t *testing.T) {
 	}
 	// Its end, while there is a rest.
 	tt.Type("字")
-	tt.Key(ui.Cmd, ui.KeyDown)
+	tt.Key(ui.Cmd, ui.KeyEnd)
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyUp)
 	if i := ed.caretPara(); i != 0 {

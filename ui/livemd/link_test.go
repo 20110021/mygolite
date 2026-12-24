@@ -5,9 +5,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// wordMod is what has keys act by words.
+var wordMod = map[bool]ui.Modifiers{true: ui.Alt, false: ui.Ctrl}[platform.MacKeys]
 
 func TestLink(t *testing.T) {
 	var opened []string
@@ -130,7 +134,7 @@ func TestLinkEdges(t *testing.T) {
 	is("into it again", 3, open)
 	// Words are those that show.
 	ed.moveTo(24, 0, false)
-	tt.Key(ui.Alt, ui.KeyLeft)
+	tt.Key(wordMod, ui.KeyLeft)
 	if got := shown(ed, 0); got != closed {
 		t.Errorf("a word left it shows %q, the caret at %d", got, ed.caret)
 	}
@@ -170,10 +174,10 @@ func TestLinkEdgeEdits(t *testing.T) {
 		{"[a](u)[b](v)|", 0, ui.KeyBackspace, "[a](u)|"},
 		{"[ab](u)|[cd](v)", 0, ui.KeyBackspace, "[a](u)|[cd](v)"},
 		{"[ab](u)|[cd](v)", 0, ui.KeyDelete, "[ab](u)|[d](v)"},
-		{"[two words](u)|", ui.Alt, ui.KeyBackspace, "[two ](u)|"},
-		{"[two words](u), |", ui.Alt, ui.KeyBackspace, "[two ](u)|"},
-		{"|, [two words](u)", ui.Alt, ui.KeyDelete, "|[ words](u)"},
-		{"a [word](u)|", ui.Alt, ui.KeyBackspace, "a |"},
+		{"[two words](u)|", wordMod, ui.KeyBackspace, "[two ](u)|"},
+		{"[two words](u), |", wordMod, ui.KeyBackspace, "[two ](u)|"},
+		{"|, [two words](u)", wordMod, ui.KeyDelete, "|[ words](u)"},
+		{"a [word](u)|", wordMod, ui.KeyBackspace, "a |"},
 		{"<https://a.b>| c", 0, ui.KeyBackspace, "<https://a.>| c"},
 		{"**[ab](u)**| c", 0, ui.KeyBackspace, "**[ab](u)*| c"}, // its marks show
 	} {
