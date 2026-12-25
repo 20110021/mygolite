@@ -41,6 +41,8 @@ jobs:
           go-version-file: go.mod
       - run: go test -timeout 20m ${{ matrix.packages }}
         shell: bash
+        env:
+          MYGO_E2E: ${{ matrix.name == 'screen' && '1' || '' }}
 
   speed:
     runs-on: windows-latest
