@@ -83,6 +83,8 @@ type captionBar struct {
 	hot, pressed int
 	tracking     bool // TrackMouseEvent asked for WM_NCMOUSELEAVE
 	active       bool // the window is the active window
+	// opacity is how much of the buttons shows, from 0 to 1.
+	opacity float64
 	// snap is a window over the maximize button the content draws itself
 	// (SetMaximizeButton), 0 until it says where; snapRect is where, in
 	// DIPs, and snapPressed tells that the content has a press from it.
@@ -96,7 +98,7 @@ type captionBar struct {
 }
 
 func newCaptionBar(w *window) *captionBar {
-	c := &captionBar{w: w, hot: -1, pressed: -1}
+	c := &captionBar{w: w, hot: -1, pressed: -1, opacity: 1}
 	if w.noRedirect {
 		// Layered, so that it blends over the webview instead of cutting
 		// its rectangle out of it, and shown through DirectComposition.
@@ -207,6 +209,14 @@ func (c *captionBar) layout() {
 func (c *captionBar) activate(active bool) {
 	if c.active != active {
 		c.active = active
+		c.paint()
+	}
+}
+
+// setOpacity has v of the buttons show.
+func (c *captionBar) setOpacity(v float64) {
+	if c.opacity != v {
+		c.opacity = v
 		c.paint()
 	}
 }
@@ -349,6 +359,10 @@ func (c *captionBar) colors(i int, b captionButton, dark, fluent bool) (back, fo
 		back = rgba{fore.r, fore.g, fore.b, 0x1A}
 	case !c.active:
 		fore.a = 0x72
+	}
+	if c.opacity < 1 {
+		fore.a = uint8(math.Round(float64(fore.a) * c.opacity))
+		back.a = max(uint8(math.Round(float64(back.a)*c.opacity)), 1)
 	}
 	return back, fore
 }

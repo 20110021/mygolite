@@ -1626,8 +1626,13 @@ func backdropFor(material string) int32 {
 // that is not active as one that is.
 func (w *window) SetActiveAppearance(bool) {}
 
-// SetWindowButtonsOpacity does nothing: the controls always show.
-func (w *window) SetWindowButtonsOpacity(float64) {}
+// SetWindowButtonsOpacity fades the controls of a hidden title bar, which
+// take clicks whatever it is.
+func (w *window) SetWindowButtonsOpacity(v float64) {
+	if w.caption != nil {
+		w.caption.setOpacity(v)
+	}
+}
 
 // SetWindowButtonsTheme draws the controls of a hidden title bar for a
 // "light" or "dark" background, whatever the app's appearance; "system"
