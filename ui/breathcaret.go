@@ -59,7 +59,7 @@ type caretLayer struct {
 }
 
 // BreathesCaret reports whether the system fades the caret Painter.Caret
-// draws (macOS), unless the desktop asks for less motion. Where it does
+// draws (macOS and Windows), unless the desktop asks for less motion. Where it does
 // not, what draws the caret blinks it.
 func (c *Context) BreathesCaret() bool { return c.e.breathesCaret() }
 
