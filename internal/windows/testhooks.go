@@ -329,6 +329,9 @@ func TestPointerShows() bool {
 // they type.
 func TestHidesPointer() bool { return hidesPointer() }
 
+// TestReducesMotion reports whether the user turned animations off.
+func TestReducesMotion() bool { return theme{}.Preferences().ReduceMotion }
+
 // TestRestingCaret reports whether the system shows the caret of a window.
 func TestRestingCaret(hwnd uintptr) bool {
 	s := surfaceByHandle(hwnd)

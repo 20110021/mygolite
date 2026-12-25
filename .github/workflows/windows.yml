@@ -39,6 +39,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Windows Server has animations off.
+      - if: matrix.name == 'screen'
+        shell: powershell
+        run: |
+          Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll", SetLastError=true)] public static extern bool SystemParametersInfo(uint a, uint n, IntPtr p, uint f);'
+          [Win.Api]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
       - run: go test -timeout 20m ${{ matrix.packages }}
         shell: bash
         env:
