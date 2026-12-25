@@ -33,10 +33,13 @@ func TestCaretBreathes(t *testing.T) {
 	})})
 	eventually(t, "a frame", func() bool { return frames.Load() > 0 })
 	if !supported.Load() {
-		if onMain(win.TestCanCompose) {
-			t.Fatal("the system does not fade the caret")
+		if onMain(win.TestReducesMotion) {
+			t.Skip("animations are off: a setting of this computer")
 		}
-		t.Skip("no DirectComposition")
+		if !onMain(win.TestCanCompose) {
+			t.Skip("no DirectComposition")
+		}
+		t.Fatal("the system does not fade the caret")
 	}
 	breathes := func(when string) {
 		t.Helper()
