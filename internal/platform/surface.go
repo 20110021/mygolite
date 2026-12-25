@@ -167,7 +167,7 @@ type CaretPlacement struct {
 }
 
 // CaretSurface is a Surface over which the system draws a text caret and
-// fades it out and in, without frames of the surface (macOS's).
+// fades it out and in, without frames of the surface (macOS's and Windows').
 type CaretSurface interface {
 	// CaretSupported reports whether the system does.
 	CaretSupported() bool

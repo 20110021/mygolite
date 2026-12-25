@@ -213,6 +213,7 @@ func (b *Backend) loseComposition(err error) {
 		if s.comp != nil {
 			s.comp.free()
 		}
+		s.restingCaret.free()
 	}
 	if b.comp != nil {
 		const getDeviceRemovedReason = 39 // ID3D11Device
@@ -256,6 +257,11 @@ func (b *Backend) recompose() {
 			continue
 		}
 		c.paint()
+	}
+	for _, s := range b.surfaces {
+		if k := &s.restingCaret; k.p != nil && k.dev == nil {
+			s.PlaceCaret(k.p)
+		}
 	}
 	// Frames drawn in memory that could not show draw again.
 	for _, s := range b.surfaces {
@@ -352,21 +358,30 @@ func (c *compositor) draw(dev *composition, px []uint32, w, h int32) error {
 			return hresultError("IDCompositionVisual::SetContent", hr)
 		}
 	}
+	if err := dev.upload(c.surface, px, w, h); err != nil {
+		return err
+	}
+	if hr := comCall(dev.dcomp, dcompDevCommit); failed(hr) {
+		return hresultError("IDCompositionDevice::Commit", hr)
+	}
+	return nil
+}
+
+// upload draws px, top-down rows of premultiplied BGRA w wide, over a
+// surface.
+func (c *composition) upload(surface uintptr, px []uint32, w, h int32) error {
 	var tex uintptr
 	var offset point
-	if hr := comCall(c.surface, dcompSurfaceBeginDraw, 0, uintptr(unsafe.Pointer(&iidID3D11Texture2D)),
+	if hr := comCall(surface, dcompSurfaceBeginDraw, 0, uintptr(unsafe.Pointer(&iidID3D11Texture2D)),
 		uintptr(unsafe.Pointer(&tex)), uintptr(unsafe.Pointer(&offset))); failed(hr) {
 		return hresultError("IDCompositionSurface::BeginDraw", hr)
 	}
 	// The surface can be part of an atlas: draw at the offset given.
 	box := [6]uint32{uint32(offset.X), uint32(offset.Y), 0, uint32(offset.X + w), uint32(offset.Y + h), 1}
-	comCall(dev.ctx, d3dCtxUpdateSubresource, tex, 0, uintptr(unsafe.Pointer(&box)), uintptr(unsafe.Pointer(&px[0])), uintptr(w*4), 0)
+	comCall(c.ctx, d3dCtxUpdateSubresource, tex, 0, uintptr(unsafe.Pointer(&box)), uintptr(unsafe.Pointer(&px[0])), uintptr(w*4), 0)
 	release(tex)
-	if hr := comCall(c.surface, dcompSurfaceEndDraw); failed(hr) {
+	if hr := comCall(surface, dcompSurfaceEndDraw); failed(hr) {
 		return hresultError("IDCompositionSurface::EndDraw", hr)
-	}
-	if hr := comCall(dev.dcomp, dcompDevCommit); failed(hr) {
-		return hresultError("IDCompositionDevice::Commit", hr)
 	}
 	return nil
 }

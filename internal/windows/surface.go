@@ -203,6 +203,8 @@ type surface struct {
 	// redirection bitmap, where GDI cannot (compositor.go); nil while none
 	// shows.
 	comp *compositor
+	// restingCaret is the text caret the system fades (caret.go).
+	restingCaret caretVisual
 	// typing tells that the pointer hides since the user wrote with it at
 	// typedAt on the screen (typing.go).
 	typing  bool
@@ -296,6 +298,9 @@ func (s *surface) toDIP(v int32) float64 { return float64(v) * 96 / float64(s.dp
 // window from then on, and the frames drawn in memory let go of it.
 func (s *surface) Native() platform.SurfaceNative {
 	s.freeComp()
+	if s.viaComposition() {
+		s.restingCaret.free() // the renderer takes the window's target
+	}
 	s.pixels = false
 	s.hiddenPix = nil
 	return platform.SurfaceNative{HWND: s.hwnd, Composed: s.viaComposition()}
@@ -1480,6 +1485,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.dm.close()
 		s.dm = nil
 		s.freeComp()
+		s.restingCaret.free()
 		s.SetBackground(platform.Color{})
 		delete(s.w.b.surfaces, hwnd)
 		return 0, true
