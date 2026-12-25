@@ -203,6 +203,10 @@ type surface struct {
 	// redirection bitmap, where GDI cannot (compositor.go); nil while none
 	// shows.
 	comp *compositor
+	// typing tells that the pointer hides since the user wrote with it at
+	// typedAt on the screen (typing.go).
+	typing  bool
+	typedAt point
 	// gdiFailed tells that SetDIBitsToDevice refused a frame, which was
 	// logged once.
 	gdiFailed bool
@@ -813,7 +817,7 @@ func (s *surface) SetCursor(c platform.Cursor) {
 	var r rect
 	procGetClientRect.Call(s.hwnd, uintptr(unsafe.Pointer(&r)))
 	if pt.X >= r.Left && pt.Y >= r.Top && pt.X < r.Right && pt.Y < r.Bottom {
-		procSetCursor.Call(cursorHandle(c))
+		procSetCursor.Call(s.pointerShape())
 	}
 }
 
@@ -1182,6 +1186,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			procTrackMouseEvent.Call(uintptr(unsafe.Pointer(&tme)))
 			s.tracking = true
 		}
+		s.showPointer(false)
 		s.mouseMoved(lp)
 		return 0, true
 	case wmMouseLeave:
@@ -1299,7 +1304,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	case wmSetCursor:
 		if loword(lp) == htClient {
-			procSetCursor.Call(cursorHandle(s.cursor))
+			procSetCursor.Call(s.pointerShape())
 			return 1, true
 		}
 	case wmGetDlgCode:
@@ -1313,6 +1318,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		return 0, true
 	case wmKillFocus:
+		s.showPointer(true)
 		s.setIMEASCII(false)
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 		return 0, true
@@ -1338,6 +1344,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		if !s.keyTaken && !s.capture && s.menuShortcut(wp, true) {
 			return 0, true
+		}
+		if wp == vkDelete && !s.acted {
+			s.typed() // it has no WM_CHAR
 		}
 		// Alt+F4, Alt+Space and F10 keep working, and Alt the menu bar, unless
 		// the content took it as a key of its own, or records the keys.
@@ -1382,6 +1391,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			return 0, true
 		}
 		c := uint16(wp)
+		if writesChar(c) {
+			s.typed()
+		}
 		switch {
 		case utf16.IsSurrogate(rune(c)) && c < 0xDC00:
 			s.high = c
@@ -1400,6 +1412,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(m), wp, lp&^iscShowUICompWindow)
 		return r, true
 	case wmImeStartComp:
+		s.typed()
 		s.placeIME()
 		return 0, true
 	case wmImeComposition:
