@@ -313,6 +313,28 @@ func TestComposed(hwnd uintptr) (noRedirect, composed bool) {
 // windows without a redirection bitmap need.
 func TestCanCompose() bool { return theBackend.composition() != nil }
 
+// TestPointerShows reports whether the pointer has a shape on the screen.
+func TestPointerShows() bool {
+	var info struct {
+		size, flags uint32
+		cursor      uintptr
+		at          point
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	user32.NewProc("GetCursorInfo").Call(uintptr(unsafe.Pointer(&info)))
+	return info.cursor != 0
+}
+
+// TestHidesPointer reports whether the user wants the pointer hidden while
+// they type.
+func TestHidesPointer() bool { return hidesPointer() }
+
+// TestRestingCaret reports whether the system shows the caret of a window.
+func TestRestingCaret(hwnd uintptr) bool {
+	s := surfaceByHandle(hwnd)
+	return s != nil && s.restingCaret.dev != nil && s.restingCaret.dev == theBackend.comp
+}
+
 // TestLoseComposition takes the DirectComposition device away, as a draw
 // that finds it invalid does, or, with removed, signals that its GPU device
 // was removed. It reports false without a device, or, with removed,
