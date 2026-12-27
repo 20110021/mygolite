@@ -133,8 +133,9 @@ func (ed *editor) editCommand(name string) bool {
 	case "copy":
 		ed.c.Clipboard().SetData(ed.copied(a, z))
 	case "cut":
-		ed.c.Clipboard().SetData(ed.copied(a, z))
-		ed.deleteRange(a, z, false)
+		if ed.c.Clipboard().SetData(ed.copied(a, z)) == nil {
+			ed.deleteRange(a, z, false)
+		}
 	case "delete":
 		ed.deleteRange(a, z, false)
 	case "paste", "pasteAndMatchStyle":

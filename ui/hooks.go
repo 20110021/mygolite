@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"runtime"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -392,14 +393,27 @@ func (c Clipboard) Formats() []transfer.Format {
 	return nil
 }
 
-// SetData puts data on the clipboard, in each of its formats.
-func (c Clipboard) SetData(data transfer.Data) {
-	if d, ok := c.cb.(dataClipboard); ok && d.WriteData(data, false, nil) == nil {
-		return
+// SetData puts data on the clipboard, in each of its formats, or its text
+// alone where that fails. It returns an error when the clipboard has
+// neither, as a cut must know before it deletes what it took.
+func (c Clipboard) SetData(data transfer.Data) error {
+	d, ok := c.cb.(dataClipboard)
+	if ok {
+		if err := d.WriteData(data, false, nil); err == nil {
+			return nil
+		}
 	}
-	if b, err := data.Read(transfer.Text); err == nil {
-		c.SetText(string(b))
+	b, err := data.Read(transfer.Text)
+	switch {
+	case err != nil:
+		return err
+	case ok:
+		return d.WriteData(transfer.TextData(string(b)), false, nil)
+	case c.cb == nil:
+		return errors.New("ui: no clipboard")
 	}
+	c.SetText(string(b))
+	return nil
 }
 
 // OpenURL opens url in the system's browser.
