@@ -376,6 +376,54 @@ func TestDocumentQuitAsksInOrder(t *testing.T) {
 	}
 }
 
+// Contents that can't be put back are kept elsewhere.
+func TestDocumentPuttingBackFails(t *testing.T) {
+	path := linked(t, "the whole old text")
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(path)
+	d.Set("new")
+	full := errors.New("disk full")
+	put := putInPlace
+	defer func() { putInPlace = put }()
+	putInPlace = func(f *os.File, b []byte) error { f.Truncate(2); return full }
+	if err := d.Save(); !errors.Is(err, full) || !d.IsEdited() {
+		t.Errorf("saved: %v, edited %v", err, d.IsEdited())
+	}
+	data, _ := App.Path(PathUserData)
+	kept, _ := filepath.Glob(filepath.Join(data, "Rescued", "*a.txt"))
+	if len(kept) != 1 || readString(t, kept[0]) != "the whole old text" {
+		t.Errorf("kept %q", kept)
+	}
+}
+
+// Writing over another app's changes that fails leaves them another app's.
+func TestDocumentOverwriteFails(t *testing.T) {
+	path := linked(t, "one")
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(path)
+	d.Set("mine")
+	os.WriteFile(path, []byte("theirs"), 0o644)
+	d.checkDisk()
+	put := putInPlace
+	defer func() { putInPlace = put }()
+	n := 0
+	putInPlace = func(f *os.File, b []byte) error {
+		if n++; n == 1 {
+			return errors.New("disk full")
+		}
+		return put(f, b)
+	}
+	if err := d.SaveAnyway(); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := d.write(path, writeSave); !errors.Is(err, ErrDocumentChanged) || !d.HasConflict() {
+		t.Errorf("then saved: %v, conflict %v", err, d.HasConflict())
+	}
+	if got := readString(t, path); got != "theirs" {
+		t.Errorf("the file has %q", got)
+	}
+}
+
 // A rename seen late is not of the file the document is by then, or was
 // written again.
 func TestDocumentLateRename(t *testing.T) {

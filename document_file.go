@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -92,8 +93,13 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 		}
 		target = b.path // where a rename since moved it
 	}
-	known, deleted, own := b.stamp, b.deleted, target == b.path
+	known, deleted := b.stamp, b.deleted
+	own := target == b.path && !b.conflict && !deleted
 	b.mu.Unlock()
+	if own {
+		now, exists, _ := statStamp(target)
+		own = exists && now.same(known)
+	}
 	unchanged := func() error {
 		if op != writeSave && op != writeAutosave {
 			return nil
@@ -118,7 +124,7 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 	if err != nil {
 		if own && stamp != (fileStamp{}) {
 			b.mu.Lock()
-			b.stamp = stamp // put back as it was
+			b.stamp = stamp // what the document knows, put back
 			b.mu.Unlock()
 		}
 		return false, false, err
@@ -235,7 +241,7 @@ func (b *docBase) reloadLocked(path string, at *uint64) (done bool, err error) {
 // replaced or written over, and keep before it is written in place, to keep
 // what goes there elsewhere too, for a crash meanwhile: the file stays as
 // it is if either fails. With an error, the stamp is that of a file written
-// in place that has its old contents again, if any.
+// in place that has its old contents again, or zero.
 func writeFileSafely(path string, write func(io.Writer) error, unchanged, keep func() error) (fileStamp, error) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
@@ -314,29 +320,53 @@ func writeFileInPlace(path string, write func(io.Writer) error, unchanged, keep 
 	if err != nil {
 		return fileStamp{}, err
 	}
-	err = putInPlace(f, b.Bytes())
-	restored := err != nil && putInPlace(f, old) == nil
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	// What putInPlace has flushed, closing the file loses no more.
+	defer f.Close()
+	if err = putInPlace(f, b.Bytes()); err != nil {
+		if rerr := putInPlace(f, old); rerr != nil {
+			rescue(path, old, rerr)
+			return fileStamp{}, err
+		}
 	}
-	if err != nil && !restored {
-		return fileStamp{}, err
+	info, serr := f.Stat()
+	if serr != nil {
+		return fileStamp{}, cmp.Or(err, serr)
 	}
-	s, _, serr := statStamp(path)
-	return s, cmp.Or(err, serr)
+	return stampOf(info), err
 }
 
 // putInPlace makes b the contents of f; tests replace it. It writes over
-// what f has before it cuts the rest off, so that a full disk has room to
-// put that back.
+// what f has, and cuts the rest off only once that is on the disk, so that
+// one that is full or fails has room to put that back.
 var putInPlace = func(f *os.File, b []byte) error {
 	if _, err := f.WriteAt(b, 0); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		return err
 	}
 	if err := f.Truncate(int64(len(b))); err != nil {
 		return err
 	}
 	return f.Sync()
+}
+
+// rescue keeps the contents that the file at path had and that could not be
+// put back, for err, in a file of its own in the app's data.
+func rescue(path string, old []byte, err error) {
+	data, perr := App.Path(PathUserData)
+	if perr == nil {
+		dir := filepath.Join(data, "Rescued")
+		to := filepath.Join(dir, randomText()[:8]+"-"+filepath.Base(path))
+		if perr = os.MkdirAll(dir, 0o700); perr == nil {
+			perr = writeAppFile(to, func(w io.Writer) error { _, err := w.Write(old); return err })
+		}
+		if perr == nil {
+			log.Printf("mygo: documents: cannot put back the contents of %s: %v; they are in %s", path, err, to)
+			return
+		}
+	}
+	log.Printf("mygo: documents: cannot put back the contents of %s: %v; nor keep them: %v", path, err, perr)
 }
 
 func writeAndSync(f *os.File, write func(io.Writer) error) error {
