@@ -833,13 +833,12 @@ func resolveQuit(docs []*docBase) bool {
 					return
 				}
 			}
-			if b.kind.askOnQuit {
+			// A document that can be kept nowhere is asked about too.
+			if b.kind.askOnQuit || !b.backup() {
 				mu.Lock()
 				ask = append(ask, b)
 				mu.Unlock()
-				return
 			}
-			b.backup()
 		})
 	}
 	wg.Wait()

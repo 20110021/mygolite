@@ -190,3 +190,26 @@ func TestDocumentEditedWhileQuitting(t *testing.T) {
 		t.Errorf("the file has %q", got)
 	}
 }
+
+// An app does not quit with a document it could keep nowhere: it asks.
+func TestDocumentQuitWithoutRecovery(t *testing.T) {
+	quits := quitCounts(t)
+	ds := testDocs(t, DocumentsOptions[string]{AutosaveDelay: time.Hour})
+	d := ds.New()
+	d.Set("kept nowhere")
+	App.SetPath(PathUserData, writeTemp(t, "blocked", "not a directory"))
+	asked := answer("Cancel")
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit at once")
+	}
+	waitFor(t, "the question", func() bool { return len(asked.all()) == 1 })
+	waitFor(t, "the quit to end", func() bool { return onMainValue(func() bool { return !docQuit.running }) })
+	select {
+	case <-quits:
+		t.Fatal("quit after Cancel")
+	default:
+	}
+	if d.Window() == nil || d.Content() != "kept nowhere" {
+		t.Error("the document is gone")
+	}
+}
