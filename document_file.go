@@ -77,6 +77,7 @@ func (b *docBase) write(target string, op writeOp) (bool, error) {
 	b.kind.recovery.remove(b)
 	// addRecent waits for the main thread, which may wait for io.
 	if moved {
+		b.backupMoved()
 		addRecent(target)
 		b.watch()
 	}

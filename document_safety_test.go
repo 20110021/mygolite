@@ -588,3 +588,69 @@ func TestDocumentLateRename(t *testing.T) {
 		t.Errorf("the document is %s, not what it was saved as", got)
 	}
 }
+
+// keptPath returns the file that the recovery copy of d is of, if there is a
+// copy.
+func keptPath(d *Document[string]) (path string, ok bool) {
+	r := d.kind.recovery
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[d.id]
+	return e.Path, ok
+}
+
+// A copy of what a revert discarded goes, though the document was edited
+// again: a crash would bring it back.
+func TestDocumentRevertDropsRecovery(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(writeTemp(t, "a.txt", "one"))
+	d.Set("discarded")
+	if !d.backup() {
+		t.Fatal("no recovery copy")
+	}
+	d.OnReload(func() { d.Set("one, typed at once") })
+	if err := d.Revert(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := keptPath(d); ok || d.backedUpAt() != 0 || !d.IsEdited() {
+		t.Errorf("a recovery copy %v, edited %v", ok, d.IsEdited())
+	}
+}
+
+// Nor does a copy stay for the file a document was, once it is another: it
+// would be written over that.
+func TestDocumentSaveAsMovesRecovery(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(writeTemp(t, "a.txt", "v0"))
+	d.Set("v1")
+	target := linked(t, "other")
+	put := putInPlace
+	defer func() { putInPlace = put }()
+	putInPlace = func(f *os.File, b []byte) error {
+		d.Set("v2") // as it is written
+		return put(f, b)
+	}
+	if err := d.SaveAs(target); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := keptPath(d); ok || !d.IsEdited() {
+		t.Errorf("a recovery copy %v, of %s, edited %v", ok, path, d.IsEdited())
+	}
+
+	// One with newer content becomes the new file's.
+	old := d.ops.capture()
+	d.Set("v3")
+	if !d.backup() {
+		t.Fatal("no recovery copy")
+	}
+	ops := &olderOps{docOps: d.ops, snap: &old}
+	d.ops = ops
+	defer func() { d.ops = ops.docOps }()
+	target = filepath.Join(t.TempDir(), "c.txt")
+	if err := d.SaveAs(target); err != nil {
+		t.Fatal(err)
+	}
+	if path, ok := keptPath(d); !ok || path != target || recoveryCopy(t, d) != "v3" {
+		t.Errorf("a recovery copy %v, of %s", ok, path)
+	}
+}

@@ -104,15 +104,16 @@ func (s *recoveryStore) save(e recoveryEntry, write func(io.Writer) error) error
 	return s.writeIndex()
 }
 
-// remove forgets the copy of b, unless b has unsaved changes: it was edited
-// since the copy was found to be of no use.
+// remove forgets the copy of b if it is of no use: b has no unsaved changes,
+// or its file has what is as new, or the user discarded what the copy has.
 func (s *recoveryStore) remove(b *docBase) {
 	b.keeping.Lock()
 	defer b.keeping.Unlock()
-	if b.unsaved() {
+	b.mu.Lock()
+	if b.unsavedLocked() && b.backedUp > max(b.savedAt, b.discardedAt) {
+		b.mu.Unlock()
 		return
 	}
-	b.mu.Lock()
 	id := b.id
 	b.backedUp = 0
 	b.mu.Unlock()
