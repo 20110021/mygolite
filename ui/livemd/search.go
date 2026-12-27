@@ -1,6 +1,7 @@
 package livemd
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -183,27 +184,77 @@ func (s *Search) goTo(i int) {
 
 // matches returns where the matches start in the document as it is.
 func (s *Search) matches() []int {
-	if s.version == s.doc.version && s.found == s.query {
-		return s.starts
+	if s.found == s.query {
+		if s.version == s.doc.version {
+			return s.starts
+		}
+		if s.size > 0 && utf8.ValidString(s.query) {
+			if c, ok := s.doc.since(s.version); ok && s.updateMatches(c) {
+				s.version = s.doc.version
+				return s.starts
+			}
+		}
 	}
 	s.version, s.found = s.doc.version, s.query
 	s.starts = nil
 	s.size = utf8.RuneCountInString(s.query)
-	if s.query == "" {
-		return nil
+	if s.size > 0 {
+		s.starts = s.find(s.doc.text.String(), 0)
 	}
-	q, src := s.query, s.doc.text.String()
+	return s.starts
+}
+
+// updateMatches keeps whole matches before and after the edit. Matches are
+// greedy and non-overlapping: an edit in "aaaaa" can change every "aa"
+// that follows. Fall back to a full search if the two runs overlap.
+func (s *Search) updateMatches(c change) bool {
+	from := max(0, c.start-s.size+1)
+	i := sort.SearchInts(s.starts, from)
+	if i > 0 {
+		from = max(from, s.starts[i-1]+s.size)
+	}
+	j := sort.SearchInts(s.starts, c.oldEnd)
+	delta := c.newEnd - c.oldEnd
+	// A match crossing the old end may have hidden another starting
+	// just beyond the edit. Reconsider starts up to its end too.
+	until := c.newEnd
+	if j > i {
+		until = max(until, s.starts[j-1]+s.size+delta)
+	}
+	fresh := s.find(s.doc.text.sliceString(from, until+s.size-1), from)
+	if len(fresh) > 0 && j < len(s.starts) && fresh[len(fresh)-1]+s.size > s.starts[j]+delta {
+		return false
+	}
+	s.starts = slices.Replace(s.starts, i, j, fresh...)
+	// Do not retain a dense index after most matches have gone.
+	if len(s.starts) == 0 {
+		s.starts = nil
+	} else if cap(s.starts) > 1024 && len(s.starts) < cap(s.starts)/4 {
+		s.starts = slices.Clone(s.starts)
+	}
+	if delta != 0 {
+		for k := i + len(fresh); k < len(s.starts); k++ {
+			s.starts[k] += delta
+		}
+	}
+	return true
+}
+
+// find returns match positions in src, which starts at rune at.
+func (s *Search) find(src string, at int) []int {
+	var starts []int
+	q := s.query
 	if strings.ContainsFunc(q, func(r rune) bool { return unicode.ToLower(r) != r || unicode.ToUpper(r) != r }) {
 		// Rune by rune, so that each stays where it is.
 		q, src = strings.Map(unicode.ToLower, q), strings.Map(unicode.ToLower, src)
 	}
-	for at := 0; ; {
+	for {
 		i := strings.Index(src, q)
 		if i < 0 {
-			return s.starts
+			return starts
 		}
 		at += utf8.RuneCountInString(src[:i])
-		s.starts = append(s.starts, at)
+		starts = append(starts, at)
 		at += s.size
 		src = src[i+len(q):]
 	}
