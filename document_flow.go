@@ -276,30 +276,52 @@ func (b *docBase) windowClosing(e *CloseEvent) {
 	if e.DefaultPrevented() || App.quitting {
 		return // the quit took care of the documents
 	}
-	b.mu.Lock()
-	edited, autosaves, path := b.edited, b.autosavesLocked(), b.path
-	b.mu.Unlock()
-	if !edited {
+	if !b.IsEdited() {
 		return
 	}
 	e.PreventDefault()
 	b.closing = true
 	go func() {
-		ok := false
-		if autosaves {
-			_, err := b.write(path, writeAutosave)
-			ok = err == nil
-		}
-		if !ok {
-			ok = b.askToSave()
-		}
-		onMain(func() {
-			b.closing = false
-			if w := e.Window; ok && w.native != nil {
-				w.destroy()
+		for again := true; again; {
+			b.mu.Lock()
+			autosaves, path := b.autosavesLocked(), b.path
+			b.mu.Unlock()
+			ok := false
+			if autosaves {
+				_, err := b.write(path, writeAutosave)
+				ok = err == nil
 			}
-		})
+			if !ok {
+				ok = b.askToSave()
+			}
+			again = onMainValue(func() bool {
+				w := e.Window
+				ok = ok && w.native != nil
+				if ok && b.unsaved() {
+					return true // edited meanwhile
+				}
+				b.closing = false
+				if ok {
+					w.destroy()
+				}
+				return false
+			})
+		}
 	}()
+}
+
+// unsaved reports whether b has changes that the user didn't discard.
+func (b *docBase) unsaved() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.edited && !b.discarded
+}
+
+// unkept reports whether b has such changes that its recovery copy hasn't.
+func (b *docBase) unkept() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.edited && !b.discarded && b.backedUp != b.changes
 }
 
 // windowClosed closes b with its window. Main thread only.
@@ -750,16 +772,25 @@ func documentsBeforeQuit(e *QuitEvent) {
 	e.PreventDefault()
 	docQuit.running = true
 	go func() {
-		ok := resolveQuit(edited)
-		onMain(func() {
-			docQuit.running = false
-			if ok {
-				docQuit.resolved = true
-				quitAgain()
-			} else {
-				documentsQuitCanceled()
-			}
-		})
+		for len(edited) > 0 {
+			ok := resolveQuit(edited)
+			edited = onMainValue(func() []*docBase {
+				if ok {
+					// Those edited meanwhile, before the app quits.
+					if left := slices.DeleteFunc(allDocuments(), func(b *docBase) bool { return !b.unkept() }); len(left) > 0 {
+						return left
+					}
+				}
+				docQuit.running = false
+				if ok {
+					docQuit.resolved = true
+					quitAgain()
+				} else {
+					documentsQuitCanceled()
+				}
+				return nil
+			})
+		}
 	}()
 }
 

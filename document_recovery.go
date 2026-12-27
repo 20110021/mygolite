@@ -251,10 +251,18 @@ func (b *docBase) backup() bool {
 	b.io.Lock()
 	defer b.io.Unlock()
 	b.mu.Lock()
-	if !b.edited || snap.at == b.backedUp && b.path == b.backedUpPath {
+	// A write that came first may have kept newer content.
+	if !b.edited || snap.at < max(b.backedUp, b.savedAt) || snap.at == b.backedUp && b.path == b.backedUpPath {
 		b.mu.Unlock()
 		return true
 	}
+	b.mu.Unlock()
+	return b.keepLocked(snap) == nil
+}
+
+// keepLocked writes snap as the recovery copy of b. b.io is held.
+func (b *docBase) keepLocked(snap docSnapshot) error {
+	b.mu.Lock()
 	e := recoveryEntry{ID: b.id, Path: b.path, Stamp: b.stamp}
 	if b.path == "" {
 		e.Name = b.name
@@ -262,7 +270,7 @@ func (b *docBase) backup() bool {
 	b.mu.Unlock()
 	if err := b.kind.recovery.save(e, snap.backup); err != nil {
 		log.Printf("mygo: documents: cannot write the recovery copy of %s: %v", e.Name+e.Path, err)
-		return false
+		return err
 	}
 	b.mu.Lock()
 	b.backedUp, b.backedUpPath = snap.at, e.Path
@@ -271,7 +279,7 @@ func (b *docBase) backup() bool {
 		b.dirtySince = time.Now() // edited while it was written
 	}
 	b.mu.Unlock()
-	return true
+	return nil
 }
 
 // backupMoved tells the recovery copy of b, if there is one, that b's file

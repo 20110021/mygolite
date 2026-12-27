@@ -84,6 +84,11 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 	}
 	known, deleted := b.stamp, b.deleted
 	if op != writeSaveAs {
+		if snap.at < b.savedAt {
+			// Another write, or a reload, came first with newer content.
+			b.mu.Unlock()
+			return false, false, nil
+		}
 		target = b.path // where a rename since moved it
 	}
 	b.mu.Unlock()

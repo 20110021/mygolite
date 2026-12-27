@@ -81,3 +81,112 @@ func TestDocumentRevertDuringSave(t *testing.T) {
 		t.Errorf("content %q, file %q, edited %v", d.Content(), readString(t, path), d.IsEdited())
 	}
 }
+
+// olderOps has a document's next capture be one taken before.
+type olderOps struct {
+	docOps
+	snap *docSnapshot
+}
+
+func (o *olderOps) capture() docSnapshot {
+	if s := o.snap; s != nil {
+		o.snap = nil
+		return *s
+	}
+	return o.docOps.capture()
+}
+
+// A write that comes to the file late does not put older content over newer,
+// in the file or in the recovery copy.
+func TestDocumentLateWrite(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	path := writeTemp(t, "a.txt", "v0")
+	d, _ := ds.Open(path)
+	d.Set("v1")
+	old := d.ops.capture()
+	d.Set("v2")
+	if err := d.Save(); err != nil {
+		t.Fatal(err)
+	}
+	ops := &olderOps{docOps: d.ops}
+	d.ops = ops
+	defer func() { d.ops = ops.docOps }()
+	for _, op := range []writeOp{writeAutosave, writeSave, writeOverwrite} {
+		ops.snap = &old
+		if _, err := d.write(path, op); err != nil {
+			t.Error(err)
+		}
+		if got := readString(t, path); got != "v2" || d.IsEdited() {
+			t.Errorf("write %d: the file has %q, edited %v", op, got, d.IsEdited())
+		}
+	}
+
+	d.Set("v3")
+	old = ops.capture()
+	d.Set("v4")
+	if !d.backup() {
+		t.Fatal("no recovery copy")
+	}
+	at := d.backedUpAt()
+	ops.snap = &old
+	d.backup()
+	if d.backedUpAt() != at {
+		t.Error("an older recovery copy replaced a newer one")
+	}
+}
+
+// What is typed while a closing document is saved is saved too.
+func TestDocumentEditedWhileClosing(t *testing.T) {
+	writing, release := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	ds := testDocs(t, DocumentsOptions[string]{AutosaveDelay: time.Hour, Write: func(w io.Writer, s string) error {
+		first.Do(func() { close(writing); <-release })
+		_, err := io.WriteString(w, s)
+		return err
+	}})
+	path := writeTemp(t, "a.txt", "v0")
+	d, _ := ds.Open(path)
+	d.Set("one")
+	d.Close()
+	wait.For(t, "the write", writing)
+	d.Set("one and more")
+	close(release)
+	waitFor(t, "the window to close", func() bool { return d.Window() == nil })
+	if got := readString(t, path); got != "one and more" {
+		t.Errorf("the file has %q", got)
+	}
+}
+
+// quitCounts counts the quits that go through.
+func quitCounts(t *testing.T) chan struct{} {
+	quits := make(chan struct{}, 1)
+	quitAgain = func() {
+		docQuit.resolved = false
+		quits <- struct{}{}
+	}
+	t.Cleanup(func() { quitAgain = func() { App.Quit() } })
+	return quits
+}
+
+// So it is while the app quits.
+func TestDocumentEditedWhileQuitting(t *testing.T) {
+	quits := quitCounts(t)
+	writing, release := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	ds := testDocs(t, DocumentsOptions[string]{AutosaveDelay: time.Hour, Write: func(w io.Writer, s string) error {
+		first.Do(func() { close(writing); <-release })
+		_, err := io.WriteString(w, s)
+		return err
+	}})
+	path := writeTemp(t, "a.txt", "v0")
+	d, _ := ds.Open(path)
+	d.Set("one")
+	onMainValue(fb.QuitRequested)
+	wait.For(t, "the write", writing)
+	d.Set("one and more")
+	close(release)
+	wait.For(t, "the quit", quits)
+	if got := readString(t, path); got != "one and more" {
+		t.Errorf("the file has %q", got)
+	}
+}
