@@ -236,6 +236,10 @@ func (d *Document) replaceAt(start, end int, s string, at int, typing bool) {
 // changed notes that the runes from start to oldEnd became those from start
 // to newEnd.
 func (d *Document) changed(start, oldEnd, newEnd int) {
+	// SetPlain and SetIndent discard the parser before reporting the change.
+	if d.md == nil && d.mdVersion != 0 {
+		d.mdText, d.mdVersion = source{}, 0
+	}
 	d.version++
 	d.log = append(d.log, change{d.version, start, oldEnd, newEnd})
 	if len(d.log) > 256 {
