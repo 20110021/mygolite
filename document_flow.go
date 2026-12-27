@@ -691,7 +691,7 @@ func copyFile(from, to string) error {
 	_, err = writeFileSafely(to, func(w io.Writer) error {
 		_, err := io.Copy(w, src)
 		return err
-	})
+	}, nil, nil)
 	return err
 }
 

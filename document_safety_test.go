@@ -3,8 +3,10 @@
 package mygo
 
 import (
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -211,5 +213,82 @@ func TestDocumentQuitWithoutRecovery(t *testing.T) {
 	}
 	if d.Window() == nil || d.Content() != "kept nowhere" {
 		t.Error("the document is gone")
+	}
+}
+
+// linked returns a file with another hard link, which is written in place.
+func linked(t *testing.T, content string) string {
+	path := writeTemp(t, "a.txt", content)
+	if err := os.Link(path, filepath.Join(filepath.Dir(path), "b.txt")); err != nil {
+		t.Skip(err)
+	}
+	return path
+}
+
+// A write in place that fails leaves the file what it was.
+func TestDocumentWriteInPlaceFails(t *testing.T) {
+	const was = "the whole old text"
+	full := errors.New("disk full")
+	path := linked(t, was)
+	_, err := writeFileSafely(path, func(w io.Writer) error { io.WriteString(w, "new"); return full }, nil, nil)
+	if !errors.Is(err, full) || readString(t, path) != was {
+		t.Errorf("%v, the file has %q", err, readString(t, path))
+	}
+
+	// On its way into the file.
+	put := putInPlace
+	defer func() { putInPlace = put }()
+	n := 0
+	putInPlace = func(f *os.File, b []byte) error {
+		if n++; n > 1 {
+			return put(f, b)
+		}
+		f.WriteAt(b[:3], 0)
+		return full
+	}
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(path)
+	d.Set("new")
+	if _, err := d.write(path, writeAutosave); !errors.Is(err, full) || readString(t, path) != was {
+		t.Errorf("%v, the file has %q", err, readString(t, path))
+	}
+	if d.backedUpAt() == 0 || !d.IsEdited() {
+		t.Error("no recovery copy of what could not be written")
+	}
+	// The document knows the file it put back for its own.
+	if err := d.Save(); err != nil || readString(t, path) != "new" || d.IsEdited() || d.backedUpAt() != 0 {
+		t.Errorf("saved again: %v, the file has %q", err, readString(t, path))
+	}
+}
+
+// A file is not written in place without a copy of what goes there.
+func TestDocumentWriteInPlaceNeedsRecovery(t *testing.T) {
+	path := linked(t, "old")
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(path)
+	d.Set("new")
+	App.SetPath(PathUserData, writeTemp(t, "blocked", "not a directory"))
+	if _, err := d.write(path, writeAutosave); err == nil || readString(t, path) != "old" {
+		t.Errorf("%v, the file has %q", err, readString(t, path))
+	}
+}
+
+// A file another app changes while a document is written is not replaced.
+func TestDocumentChangedWhileWriting(t *testing.T) {
+	var path string
+	var once sync.Once
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff, Write: func(w io.Writer, s string) error {
+		once.Do(func() { os.WriteFile(path, []byte("theirs, meanwhile"), 0o644) })
+		_, err := io.WriteString(w, s)
+		return err
+	}})
+	path = writeTemp(t, "a.txt", "one")
+	d, _ := ds.Open(path)
+	d.Set("mine")
+	if _, err := d.write(path, writeAutosave); !errors.Is(err, ErrDocumentChanged) || !d.HasConflict() {
+		t.Errorf("%v, conflict %v", err, d.HasConflict())
+	}
+	if got := readString(t, path); got != "theirs, meanwhile" {
+		t.Errorf("the file has %q", got)
 	}
 }

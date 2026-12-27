@@ -1,6 +1,8 @@
 package mygo
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -82,7 +84,6 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 		b.mu.Unlock()
 		return false, false, nil
 	}
-	known, deleted := b.stamp, b.deleted
 	if op != writeSaveAs {
 		if snap.at < b.savedAt {
 			// Another write, or a reload, came first with newer content.
@@ -91,25 +92,35 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 		}
 		target = b.path // where a rename since moved it
 	}
+	known, deleted, own := b.stamp, b.deleted, target == b.path
 	b.mu.Unlock()
-	if op == writeSave || op == writeAutosave {
+	unchanged := func() error {
+		if op != writeSave && op != writeAutosave {
+			return nil
+		}
 		now, exists, err := statStamp(target)
-		if err != nil {
-			return false, false, err
+		if err != nil || !exists || now.same(known) && !deleted {
+			return err
 		}
-		if exists && (!now.same(known) || deleted) {
-			b.mu.Lock()
-			was := b.conflict
-			b.conflict, b.deleted = true, false
-			b.mu.Unlock()
-			if !was {
-				b.notify()
-			}
-			return false, false, ErrDocumentChanged
+		b.mu.Lock()
+		was := b.conflict
+		b.conflict, b.deleted = true, false
+		b.mu.Unlock()
+		if !was {
+			b.notify()
 		}
+		return ErrDocumentChanged
 	}
-	stamp, err := writeFileSafely(target, snap.write)
+	if err := unchanged(); err != nil {
+		return false, false, err
+	}
+	stamp, err := writeFileSafely(target, snap.write, unchanged, func() error { return b.keepLocked(snap) })
 	if err != nil {
+		if own && stamp != (fileStamp{}) {
+			b.mu.Lock()
+			b.stamp = stamp // put back as it was
+			b.mu.Unlock()
+		}
 		return false, false, err
 	}
 	b.mu.Lock()
@@ -219,19 +230,25 @@ func (b *docBase) reloadLocked(path string, at *uint64) (done bool, err error) {
 // leaves half a file. A symlink's target is replaced, and a file with
 // other hard links, or in a directory the user can't create files in, is
 // written in place, as GIO does.
-func writeFileSafely(path string, write func(io.Writer) error) (fileStamp, error) {
+//
+// unchanged and keep may be nil. unchanged runs right before the file is
+// replaced or written over, and keep before it is written in place, to keep
+// what goes there elsewhere too, for a crash meanwhile: the file stays as
+// it is if either fails. With an error, the stamp is that of a file written
+// in place that has its old contents again, if any.
+func writeFileSafely(path string, write func(io.Writer) error, unchanged, keep func() error) (fileStamp, error) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
 	info, err := os.Stat(path)
 	exists := err == nil
 	if exists && fileLinks(info) > 1 {
-		return writeFileInPlace(path, write)
+		return writeFileInPlace(path, write, unchanged, keep)
 	}
 	tmp, err := createSibling(path)
 	if err != nil {
 		if exists && errors.Is(err, fs.ErrPermission) {
-			return writeFileInPlace(path, write)
+			return writeFileInPlace(path, write, unchanged, keep)
 		}
 		return fileStamp{}, err
 	}
@@ -239,6 +256,9 @@ func writeFileSafely(path string, write func(io.Writer) error) (fileStamp, error
 	err = writeAndSync(tmp, write)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && unchanged != nil {
+		err = unchanged()
 	}
 	replacing := err == nil
 	if replacing {
@@ -272,20 +292,51 @@ func createSibling(path string) (*os.File, error) {
 	return nil, errors.New("mygo: cannot create a temporary file next to " + path)
 }
 
-func writeFileInPlace(path string, write func(io.Writer) error) (fileStamp, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+// writeFileInPlace writes over the file at path, which keeps its links, or
+// puts back what it had if that fails.
+func writeFileInPlace(path string, write func(io.Writer) error, unchanged, keep func() error) (fileStamp, error) {
+	var b bytes.Buffer
+	if err := write(&b); err != nil {
+		return fileStamp{}, err
+	}
+	old, err := os.ReadFile(path)
 	if err != nil {
 		return fileStamp{}, err
 	}
-	err = writeAndSync(f, write)
+	for _, check := range []func() error{keep, unchanged} {
+		if check != nil {
+			if err := check(); err != nil {
+				return fileStamp{}, err
+			}
+		}
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return fileStamp{}, err
+	}
+	err = putInPlace(f, b.Bytes())
+	restored := err != nil && putInPlace(f, old) == nil
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
+	if err != nil && !restored {
 		return fileStamp{}, err
 	}
-	s, _, err := statStamp(path)
-	return s, err
+	s, _, serr := statStamp(path)
+	return s, cmp.Or(err, serr)
+}
+
+// putInPlace makes b the contents of f; tests replace it. It writes over
+// what f has before it cuts the rest off, so that a full disk has room to
+// put that back.
+var putInPlace = func(f *os.File, b []byte) error {
+	if _, err := f.WriteAt(b, 0); err != nil {
+		return err
+	}
+	if err := f.Truncate(int64(len(b))); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 func writeAndSync(f *os.File, write func(io.Writer) error) error {
