@@ -428,8 +428,9 @@ const quoteBar = 2
 
 // drawLead paints the marks of a lead at (x, y), shown of them, from 0 to
 // 1, as the source has them, and the last of them in from its place. The
-// last is a check box as far as box says, ticked as far as tick does.
-func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, in, box, tick, x, y float32) {
+// last is a check box as far as box says, ticked as far as tick does. Unless
+// g is nil, they grow with the text.
+func (ed *editor) drawLead(p *ui.Painter, t *hungText, g *grown, shown, in, box, tick, x, y float32) {
 	lk := &ed.look
 	for i, c := range t.cols {
 		if i == len(t.cols)-1 && !c.quote {
@@ -457,9 +458,18 @@ func (ed *editor) drawLead(p *ui.Painter, t *hungText, shown, in, box, tick, x, 
 				p.Fill(ui.Rect{X: x + c.tx + (a+b-d)/2, Y: mid - d/2, W: d, H: d}, lk.Muted.Alpha(dot), d/2)
 			}
 		}
-		i, z := c.markAt, c.markAt+c.markLen
+		from, z := c.markAt, c.markAt+c.markLen
+		if g != nil && len(c.l.Lines) > 0 {
+			g.drawMark(p, &c, i, x+c.tx, y+c.ty, func(r int) style.Color {
+				if c.starts && r >= from && r < z {
+					return mark
+				}
+				return lk.Text
+			})
+			continue
+		}
 		p.TextColored(c.l, x+c.tx, y+c.ty, lk.Text, func(r int) (style.Color, bool) {
-			if c.starts && r >= i && r < z {
+			if c.starts && r >= from && r < z {
 				return mark, true
 			}
 			return lk.Text, true // what is composed

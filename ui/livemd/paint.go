@@ -51,6 +51,13 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			p.AnimationFrame()
 		}
 	}
+	// selection returns where display runes a to b are by now.
+	selection, size := lv.t.selection, lk.styleOf(lv.info).Size
+	var grow *grown
+	if tr != nil && tr.grow != nil {
+		grow = ed.grownBy(lv, p.Now().Sub(tr.since))
+		selection, size = grow.selection, size*grow.k
+	}
 	come := float32(1) // how much of it is seen
 	if tr != nil && tr.was > 0 {
 		come = 1 - tr.was*togo
@@ -91,7 +98,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			if tr != nil {
 				dx = partAt(parts, start).dx.x
 			}
-			for _, s := range lv.t.selection(start, rn.end) {
+			for _, s := range selection(start, rn.end) {
 				h := min(s.H, lk.size*1.45)
 				p.Fill(ui.Rect{X: x + s.X - 1 + dx, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, rn.bg, rn.radius)
 			}
@@ -104,8 +111,8 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		if m.current {
 			c, current = lk.MatchCurrent, m
 		}
-		for _, s := range lv.t.selection(m.start, m.end) {
-			h := min(s.H, lk.styleOf(lv.info).Size*1.45)
+		for _, s := range selection(m.start, m.end) {
+			h := min(s.H, size*1.45)
 			p.Fill(ui.Rect{X: x + s.X - 1, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, c, 3)
 		}
 	}
@@ -124,7 +131,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		if k.dim {
 			sel = style.Palette.Text.Alpha(0.12)
 		}
-		for _, s := range lv.t.selection(k.selA, k.selB) {
+		for _, s := range selection(k.selA, k.selB) {
 			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y, W: s.W, H: s.H}, sel, 0)
 		}
 		if k.nl && laid(lv.t, lv.displayLen()-1) {
@@ -147,9 +154,15 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			box = clamp01(box + tr.box.after(since, settle).x)
 			tick = clamp01(tick + tr.tick.after(since, settle).x)
 		}
-		ed.drawLead(p, hung, marks, in, box, tick, x, y)
+		down := float32(0)
+		if grow != nil {
+			down = grow.below(0)
+		}
+		ed.drawLead(p, hung, grow, marks, in, box, tick, x, y+down)
 	}
-	if tr != nil && tr.was == 0 {
+	if grow != nil {
+		ed.drawGrown(p, grow, x, y, colorAt)
+	} else if tr != nil && tr.was == 0 {
 		ed.drawGhosts(p, tr, x, y)
 		ed.drawTurn(p, lv, tr, parts, togo, x, y, colorAt)
 	} else {
@@ -174,7 +187,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	}
 	// What an input method composes, underlined.
 	if at, n := lv.composed(); n > 0 {
-		for _, s := range lv.t.selection(at, at+n) {
+		for _, s := range selection(at, at+n) {
 			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y + s.H - 2, W: s.W, H: 1}, lk.Text, 0)
 		}
 	}
@@ -182,6 +195,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if k.caret >= 0 && laid(lv.t, lv.display(k.caret)) {
 		cx, cy, h := ed.shownCaret(i, lv)
 		dx, dy, moving := ed.slideTo(p, id, cx, cy)
+		if grow != nil {
+			h *= grow.k
+		}
 		ed.slide.h = h
 		c := lk.Caret
 		if a := ed.arriving(p.Now()); a > 0 && !p.ReduceMotion() {

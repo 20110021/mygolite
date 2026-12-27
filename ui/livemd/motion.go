@@ -108,9 +108,12 @@ func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, fl
 			dx, dy = a.X+s.cx-b.X-cx, a.Y+s.cy-b.Y-cy
 		} else {
 			s.x, s.y = spring{}, spring{}
+			if to != nil && s.typed && ed.grows(to) && to.turn.grow.bare {
+				dy = to.turn.grow.down // a selection was deleted
+			}
 		}
 		// The same line may be off by a rounding error.
-		if s.typed && abs32(dy) >= 1 || abs32(dy) > slideLines*ed.look.rowHeight() {
+		if s.typed && abs32(dy) >= 1 && !ed.grows(ed.rows[id]) || abs32(dy) > slideLines*ed.look.rowHeight() {
 			dx, dy, s.x, s.y = 0, 0, spring{}, spring{}
 		}
 		s.x.x += dx
@@ -122,6 +125,16 @@ func (ed *editor) slideTo(p *ui.Painter, id uint64, cx, cy float32) (float32, fl
 		s.x, s.y = spring{}, spring{}
 	}
 	return s.x.x, s.y.x, s.x != spring{} || s.y != spring{}
+}
+
+// grows reports whether the caret, in line lv, goes along with its text, on
+// the way to another look.
+func (ed *editor) grows(lv *lineView) bool {
+	if lv == nil || lv.turn == nil || lv.turn.grow == nil {
+		return false
+	}
+	i, ok := ed.index(lv.id)
+	return ok && lv.turn.grow.keeps(lv, lv.display(ed.caret-ed.text.paraStart(i)))
 }
 
 // glide scrolls the caret's line into view step by step, after a move of
@@ -260,6 +273,9 @@ type turn struct {
 	// that is source now: all of what it was, seen as much as that, fades
 	// out while what it is fades in.
 	was float32
+	// grow, unless nil, is the way of the text of a line whose look as a
+	// heading changes (grow.go), in place of parts, out and ghosts.
+	grow *growth
 	// lead says the marks of its lead come or go too.
 	lead bool
 	// rule is how far from there the line is on its way to be a rule, or to
@@ -296,10 +312,16 @@ const maxTurn = 4000
 // newTurn returns the way from old, the line as it was laid out, to lv, or
 // nil if no mark came or went, or the two are too unlike.
 func (ed *editor) newTurn(old, lv *lineView) *turn {
-	if old.t != nil && old.info.raw != lv.info.raw && (old.key.folds || lv.key.folds || !alike(old, lv)) {
+	grow := ed.newGrowth(old, lv)
+	if grow == nil && old.t != nil && old.info.raw != lv.info.raw && (old.key.folds || lv.key.folds || !alike(old, lv)) {
 		return ed.newFade(old, lv)
 	}
-	tr := ed.fadeDeleted(ed.textTurn(old, lv), old, lv)
+	var tr *turn
+	if grow != nil {
+		tr = &turn{from: old, grow: grow}
+	} else {
+		tr = ed.fadeDeleted(ed.textTurn(old, lv), old, lv)
+	}
 	if old.t != nil && old.key.lead != lv.key.lead && old.key.gen == lv.key.gen && old.info.lead() > 0 && lv.info.lead() > 0 {
 		if tr == nil {
 			tr = &turn{from: old}

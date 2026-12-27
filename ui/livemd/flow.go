@@ -117,7 +117,7 @@ func (ed *editor) leaveCaret(at, above leftCaret) {
 	}
 	i := ed.caretPara()
 	lv := ed.view(i, ed.width)
-	if _, y, _ := ed.shownCaret(i, lv); lv.id == at.id && abs32(y-at.y) < 1 {
+	if _, y, _ := ed.shownCaret(i, lv); lv.id == at.id && (abs32(y-at.y) < 1 || ed.grows(lv)) {
 		return
 	}
 	if _, ok := ed.index(at.id); !ok {
