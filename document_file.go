@@ -137,44 +137,75 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 
 // reload reads b's file again and makes it the content.
 func (b *docBase) reload() error {
-	b.io.Lock()
-	return b.reloadLocked(b.Path(), nil)
+	for {
+		b.io.Lock()
+		if done, err := b.reloadLocked(b.Path(), nil); done {
+			return err
+		}
+	}
 }
 
 // reloadLocked is reload with io held, which it releases. With at, the
 // content is the user's when it changed since that change: the document
-// is in conflict instead.
-func (b *docBase) reloadLocked(path string, at *uint64) error {
-	v, stamp, err := b.kind.readFile(path)
-	if err != nil {
-		b.io.Unlock()
-		return err
-	}
+// is in conflict instead. It reports false when the document's file was
+// written or moved meanwhile, and what was read is of no use.
+//
+// The main thread, where the user edits the document, replaces the content
+// and tells the views in one go: an edit comes before, and is kept, or
+// after, to what the file has.
+func (b *docBase) reloadLocked(path string, at *uint64) (done bool, err error) {
 	b.mu.Lock()
-	if at != nil && b.changes != *at {
-		b.conflict, b.deleted = true, false
+	known := b.stamp
+	b.mu.Unlock()
+	v, stamp, err := b.kind.readFile(path)
+	b.io.Unlock()
+	if err != nil {
+		return true, err
+	}
+	readOnly := !fileWritable(path)
+	ran, kept, backedUp := false, false, false
+	onMain(func() {
+		ran = true
+		// A write may wait for the main thread, so this doesn't wait for it.
+		if !b.io.TryLock() {
+			return
+		}
+		b.mu.Lock()
+		switch {
+		case b.path != path || b.stamp != known:
+			b.mu.Unlock()
+			b.io.Unlock()
+			return
+		case at != nil && b.changes != *at:
+			kept = true
+			b.conflict, b.deleted = true, false
+		default:
+			b.ops.replace(v)
+			b.stamp = stamp
+			b.conflict, b.deleted = false, false
+			b.readOnly = readOnly
+			b.dirtySince = time.Time{}
+			b.scheduleLocked()
+			backedUp = b.backedUp != 0
+		}
 		b.mu.Unlock()
 		b.io.Unlock()
-		b.notify()
-		return nil
+		done = true
+		if !kept {
+			fire(&b.onReload)
+		}
+	})
+	if !ran {
+		return true, nil // the app has quit
 	}
-	b.ops.replace(v)
-	b.stamp = stamp
-	b.conflict, b.deleted = false, false
-	b.readOnly = !fileWritable(path)
-	b.dirtySince = time.Time{}
-	b.scheduleLocked()
-	backedUp := b.backedUp != 0
-	b.mu.Unlock()
-	b.io.Unlock()
+	if !done {
+		return false, nil
+	}
 	if backedUp {
 		b.kind.recovery.remove(b)
 	}
-	postMain(func() {
-		fire(&b.onReload)
-	})
 	b.notify()
-	return nil
+	return true, nil
 }
 
 // writeFileSafely writes a file as NSDocument and GIO do: into a new file

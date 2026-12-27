@@ -219,7 +219,9 @@ func (b *docBase) checkDisk() {
 		}
 	case !edited:
 		// An edit since edited was read is kept.
-		_ = b.reloadLocked(path, &at)
+		if done, _ := b.reloadLocked(path, &at); !done {
+			b.checkDisk() // written or moved since
+		}
 	default:
 		b.mu.Lock()
 		changed := !b.conflict || b.deleted
