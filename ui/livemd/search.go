@@ -79,7 +79,7 @@ func (s *Search) UseSelection() bool {
 	if a == z || z-a > 200 {
 		return false
 	}
-	q := d.text.Slice(a, z).String()
+	q := d.text.sliceString(a, z)
 	if strings.Contains(q, "\n") {
 		return false
 	}
@@ -143,9 +143,7 @@ func (s *Search) ReplaceAll(with string) int {
 	d := s.doc
 	with = normalizeNewlines(with)
 	start, end := at[0], at[len(at)-1]+s.size
-	src := d.text.String()
-	from := d.text.byteOf(start)
-	rest := src[from:d.text.byteOf(end)]
+	rest := d.text.sliceString(start, end)
 	var b strings.Builder
 	last := start
 	for _, i := range at {

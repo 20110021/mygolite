@@ -302,7 +302,7 @@ func (d *Document) parsed() *parser.Document {
 		d.md.Set(d.text.String())
 	} else if d.mdVersion != d.version {
 		if c, ok := d.since(d.mdVersion); ok {
-			d.md.Edit(d.mdText.byteOf(c.start), d.mdText.byteOf(c.oldEnd), d.text.Slice(c.start, c.newEnd).String())
+			d.md.Edit(d.mdText.byteOf(c.start), d.mdText.byteOf(c.oldEnd), d.text.sliceString(c.start, c.newEnd))
 		} else {
 			d.md.Set(d.text.String())
 		}

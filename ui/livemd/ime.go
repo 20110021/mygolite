@@ -119,18 +119,18 @@ func (ed *editor) TextForRange(r ui.TextInputRange) (string, ui.TextInputRange) 
 	got := ui.TextInputRange{Start: ed.virtualUnits(a), End: ed.virtualUnits(z)}
 	n := ed.composeRunes()
 	if n == 0 {
-		return ed.text.Slice(a, z).String(), got
+		return ed.text.sliceString(a, z), got
 	}
 	var out strings.Builder
 	if a < ed.caret {
-		out.WriteString(ed.text.Slice(a, min(z, ed.caret)).String())
+		out.WriteString(ed.text.sliceString(a, min(z, ed.caret)))
 	}
 	if a < ed.caret+n && z > ed.caret {
 		s := ed.compose
 		out.WriteString(s[runeOffset(s, max(0, a-ed.caret)):runeOffset(s, min(n, z-ed.caret))])
 	}
 	if z > ed.caret+n {
-		out.WriteString(ed.text.Slice(max(a-n, ed.caret), z-n).String())
+		out.WriteString(ed.text.sliceString(max(a-n, ed.caret), z-n))
 	}
 	return out.String(), got
 }
