@@ -207,6 +207,10 @@ type editor struct {
 	composeSelected ui.TextInputRange
 	imeEdit         bool
 	imeStep         bool
+	// imeCut is the document's version once the composition took the
+	// selection's place, for it to come back if nothing is composed after
+	// all (takeBack), or 0.
+	imeCut uint64
 
 	// over is the cursor for what the pointer is over.
 	// pressed is the address of the link pressed to open it, and onMenu that

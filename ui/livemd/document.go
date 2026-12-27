@@ -335,6 +335,15 @@ func (d *Document) Undo() {
 	}
 }
 
+// takeBack undoes the last step, which leaves nothing to redo.
+func (d *Document) takeBack() {
+	d.Undo()
+	d.lock()
+	defer d.unlock()
+	clear(d.redo)
+	d.redo = d.redo[:0]
+}
+
 func (d *Document) Redo() {
 	d.lock()
 	defer d.unlock()

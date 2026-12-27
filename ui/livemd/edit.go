@@ -109,11 +109,15 @@ func (ed *editor) commitCompose() {
 		ed.imeReplace(ed.caret, ed.caret, s)
 	}
 	ed.composeSelected = ui.TextInputRange{}
-	ed.imeEdit, ed.imeStep = false, false
+	ed.imeEdit, ed.imeStep, ed.imeCut = false, false, 0
 }
 
 // endCompose drops the composition.
 func (ed *editor) endCompose() {
+	if ed.compose != "" && ed.takeBack() {
+		return
+	}
+	ed.imeCut = 0
 	ed.imeEdit, ed.imeStep = false, false
 	if ed.compose != "" {
 		ed.dropCompose()
