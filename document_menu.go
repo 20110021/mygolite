@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log"
 	"path/filepath"
+	"runtime"
+	"slices"
 )
 
 // hasDocuments reports whether the app made documents (NewDocuments),
@@ -54,13 +56,35 @@ func documentRole(role MenuRole, win *Window) {
 	}()
 }
 
+// openFilters are the types an Open dialog lists. Windows' lists the files
+// of one at a time: the first there has those of all.
+func openFilters(filters []FileFilter) []FileFilter {
+	if runtime.GOOS != "windows" || len(filters) < 2 {
+		return filters
+	}
+	return append([]FileFilter{anyOf(menuMessages().DocumentTypes(), filters)}, filters...)
+}
+
+// anyOf is a filter that takes what any of filters does.
+func anyOf(name string, filters []FileFilter) FileFilter {
+	all := FileFilter{Name: name}
+	for _, f := range filters {
+		for _, e := range f.Extensions {
+			if !slices.Contains(all.Extensions, e) {
+				all.Extensions = append(all.Extensions, e)
+			}
+		}
+	}
+	return all
+}
+
 // openDocumentsDialog asks which documents to open, of every kind.
 func openDocumentsDialog() {
 	var filters []FileFilter
 	for _, k := range docKinds() {
 		filters = append(filters, k.filters()...)
 	}
-	paths, err := Dialog.Open(OpenDialogOptions{Parent: FocusedWindow(), Filters: filters, Multiple: true})
+	paths, err := Dialog.Open(OpenDialogOptions{Parent: FocusedWindow(), Filters: openFilters(filters), Multiple: true})
 	if err != nil {
 		return
 	}

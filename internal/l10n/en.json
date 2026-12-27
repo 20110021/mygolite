@@ -900,6 +900,10 @@
   "@alreadyExistsDetail": {
     "description": "Explains alreadyExists."
   },
+  "documentTypes": "Supported Files",
+  "@documentTypes": {
+    "description": "The type of files the Open dialog lists first on Windows: those of every kind the app opens."
+  },
   "documentRescued": "The file’s original contents could not be put back. They were saved to:\n{path}",
   "@documentRescued": {
     "description": "Follows why a document could not be saved, when what its file had could not be put back either; path is the file it was saved to instead."
