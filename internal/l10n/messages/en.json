@@ -186,6 +186,7 @@
   "changedOnDiskDetail": "Save Anyway replaces it with your version. Revert discards your changes and shows the version on disk.",
   "alreadyExists": "An item named “{name}” already exists in this location. Do you want to replace it?",
   "alreadyExistsDetail": "Replacing it overwrites its current contents.",
+  "documentRescued": "The file’s original contents could not be put back. They were saved to:\n{path}",
   "revertQuestion": "Do you want to revert “{name}” to the last saved version?",
   "revertDetail": "Your current changes will be lost.",
   "reviewBeforeQuitting": "You have {n} {app} documents with unsaved changes. Do you want to review these changes before quitting?",

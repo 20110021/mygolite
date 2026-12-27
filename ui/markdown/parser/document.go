@@ -358,6 +358,9 @@ type Document struct {
 	// documents with thousands of cells or short blocks avoid one heap
 	// allocation per block.
 	inlSlab []Inline
+	// edited says that Edit changed the source, from when on inlines are
+	// allocated on their own (allocInlines).
+	edited bool
 	// healedInl holds the ephemeral inlines of the single streaming tail
 	// block so repeated streaming updates reuse its backing array.
 	healedInl []Inline
@@ -586,7 +589,13 @@ const (
 
 // allocInlines carves an independent length-n slice from the current
 // inline slab, allocating a new slab when the current one cannot hold n.
+// Once the document is edited the slice is its own allocation: each edit
+// replaces the inlines of the block it is in, and in a slab the last ones
+// would keep all those before them in memory, with their text.
 func (d *Document) allocInlines(n int) []Inline {
+	if d.edited {
+		return make([]Inline, n)
+	}
 	if cap(d.inlSlab)-len(d.inlSlab) < n {
 		d.inlSlab = make([]Inline, 0, inlSlabSize)
 	}
@@ -603,6 +612,7 @@ func (d *Document) Edit(from, to int, text string) {
 	if from == to && text == "" {
 		return
 	}
+	d.edited = true
 	if from == len(d.src) && to == from {
 		d.Append(text)
 		return

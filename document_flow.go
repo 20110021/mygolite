@@ -276,30 +276,55 @@ func (b *docBase) windowClosing(e *CloseEvent) {
 	if e.DefaultPrevented() || App.quitting {
 		return // the quit took care of the documents
 	}
-	b.mu.Lock()
-	edited, autosaves, path := b.edited, b.autosavesLocked(), b.path
-	b.mu.Unlock()
-	if !edited {
+	if !b.IsEdited() {
 		return
 	}
 	e.PreventDefault()
 	b.closing = true
 	go func() {
-		ok := false
-		if autosaves {
-			_, err := b.write(path, writeAutosave)
-			ok = err == nil
-		}
-		if !ok {
-			ok = b.askToSave()
-		}
-		onMain(func() {
-			b.closing = false
-			if w := e.Window; ok && w.native != nil {
-				w.destroy()
+		for again := true; again; {
+			b.mu.Lock()
+			autosaves, path := b.autosavesLocked(), b.path
+			b.mu.Unlock()
+			ok := false
+			if autosaves {
+				_, err := b.write(path, writeAutosave)
+				ok = err == nil
 			}
-		})
+			if !ok {
+				ok = b.askToSave()
+			}
+			again = onMainValue(func() bool {
+				w := e.Window
+				ok = ok && w.native != nil
+				if ok && b.unsaved() {
+					return true // edited meanwhile
+				}
+				b.closing = false
+				if ok {
+					w.destroy()
+				}
+				return false
+			})
+		}
 	}()
+}
+
+// unsaved reports whether b has changes that the user didn't discard.
+func (b *docBase) unsaved() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.unsavedLocked()
+}
+
+// unsavedLocked is unsaved with b.mu held.
+func (b *docBase) unsavedLocked() bool { return b.edited && b.discardedAt != b.changes }
+
+// unkept reports whether b has such changes that its recovery copy hasn't.
+func (b *docBase) unkept() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.unsavedLocked() && b.backedUp != b.changes
 }
 
 // windowClosed closes b with its window. Main thread only.
@@ -308,7 +333,7 @@ func (b *docBase) windowClosed() {
 	w := b.window
 	b.closed = true
 	b.window = nil
-	keep := b.edited && !b.discarded
+	keep := b.unsavedLocked()
 	if b.timer != nil {
 		b.timer.Stop()
 	}
@@ -336,7 +361,7 @@ func (b *docBase) windowClosed() {
 // discard drops the unsaved changes of b, which is closing.
 func (b *docBase) discard() {
 	b.mu.Lock()
-	b.discarded = true
+	b.discardedAt = b.changes
 	b.mu.Unlock()
 	b.kind.recovery.remove(b)
 }
@@ -669,7 +694,7 @@ func copyFile(from, to string) error {
 	_, err = writeFileSafely(to, func(w io.Writer) error {
 		_, err := io.Copy(w, src)
 		return err
-	})
+	}, nil, nil)
 	return err
 }
 
@@ -697,8 +722,19 @@ func showDocumentError(parent *Window, message string, err error) {
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		detail = pe.Err.Error()
 	}
+	if r, ok := errors.AsType[*rescuedError](err); ok {
+		detail += "\n\n" + menuMessages().DocumentRescued(r.path)
+	}
 	if _, derr := Dialog.Message(MessageOptions{Parent: parent, Type: MessageError, Message: message, Detail: detail}); derr != nil {
 		log.Printf("mygo: documents: %s %v", message, err)
+	}
+}
+
+// tellRescued tells the user of what a write that says nothing of its error
+// had to put in another file.
+func (b *docBase) tellRescued(err error) {
+	if _, ok := errors.AsType[*rescuedError](err); ok {
+		showDocumentError(b.parent(), menuMessages().DocumentFailed("saved", b.Name()), err)
 	}
 }
 
@@ -713,7 +749,10 @@ var quitAgain = func() { App.Quit() }
 func documentsBeforeQuit(e *QuitEvent) {
 	if docQuit.resolved {
 		docQuit.resolved = false
-		return
+		// Unless one was edited since.
+		if !slices.ContainsFunc(allDocuments(), (*docBase).unkept) {
+			return
+		}
 	}
 	if e.DefaultPrevented() && !e.SessionEnding {
 		return
@@ -724,7 +763,7 @@ func documentsBeforeQuit(e *QuitEvent) {
 	}
 	var edited []*docBase
 	for _, b := range allDocuments() {
-		if b.IsEdited() {
+		if b.unsaved() {
 			edited = append(edited, b)
 		}
 	}
@@ -750,16 +789,25 @@ func documentsBeforeQuit(e *QuitEvent) {
 	e.PreventDefault()
 	docQuit.running = true
 	go func() {
-		ok := resolveQuit(edited)
-		onMain(func() {
-			docQuit.running = false
-			if ok {
-				docQuit.resolved = true
-				quitAgain()
-			} else {
-				documentsQuitCanceled()
-			}
-		})
+		for len(edited) > 0 {
+			ok := resolveQuit(edited)
+			edited = onMainValue(func() []*docBase {
+				if ok {
+					// Those edited meanwhile, before the app quits.
+					if left := slices.DeleteFunc(allDocuments(), func(b *docBase) bool { return !b.unkept() }); len(left) > 0 {
+						return left
+					}
+				}
+				docQuit.running = false
+				if ok {
+					docQuit.resolved = true
+					quitAgain()
+				} else {
+					documentsQuitCanceled()
+				}
+				return nil
+			})
+		}
 	}()
 }
 
@@ -771,9 +819,9 @@ func documentsQuitCanceled() {
 	}
 	for _, b := range allDocuments() {
 		b.mu.Lock()
-		kept := b.discarded && !b.closing
+		kept := b.discardedAt != 0 && !b.closing
 		if kept {
-			b.discarded = false
+			b.discardedAt = 0
 		}
 		b.mu.Unlock()
 		if kept {
@@ -782,36 +830,39 @@ func documentsQuitCanceled() {
 	}
 }
 
-// resolveQuit takes care of the edited documents before quitting, and
-// reports whether the app may quit.
-func resolveQuit(docs []*docBase) bool {
-	var ask []*docBase
-	var mu sync.Mutex
+// documentsToAsk saves the edited documents in place, or keeps them in their
+// recovery copies, and returns those to ask about: where the app asks, and
+// one that could be kept nowhere.
+func documentsToAsk(docs []*docBase) []*docBase {
+	ask := make([]bool, len(docs))
 	var wg sync.WaitGroup
-	for _, b := range docs {
-		b.mu.Lock()
-		autosaves, path := b.autosavesLocked(), b.path
-		b.mu.Unlock()
-		if b.kind.askOnQuit && !autosaves {
-			ask = append(ask, b)
-			continue
-		}
+	for i, b := range docs {
 		wg.Go(func() {
+			b.mu.Lock()
+			autosaves, path := b.autosavesLocked(), b.path
+			b.mu.Unlock()
 			if autosaves {
 				if _, err := b.write(path, writeAutosave); err == nil {
 					return
 				}
 			}
-			if b.kind.askOnQuit {
-				mu.Lock()
-				ask = append(ask, b)
-				mu.Unlock()
-				return
-			}
-			b.backup()
+			ask[i] = b.kind.askOnQuit || !b.backup()
 		})
 	}
 	wg.Wait()
+	var all []*docBase
+	for i, b := range docs {
+		if ask[i] {
+			all = append(all, b)
+		}
+	}
+	return all
+}
+
+// resolveQuit takes care of the edited documents before quitting, and
+// reports whether the app may quit.
+func resolveQuit(docs []*docBase) bool {
+	ask := documentsToAsk(docs)
 	switch len(ask) {
 	case 0:
 		return true

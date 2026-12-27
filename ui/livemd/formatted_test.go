@@ -1,6 +1,7 @@
 package livemd
 
 import (
+	"errors"
 	"math/rand/v2"
 	"regexp"
 	"strings"
@@ -168,5 +169,22 @@ func BenchmarkFormatted(b *testing.B) {
 				d.formatted(0, d.Len())
 			}
 		})
+	}
+}
+
+// What the clipboard does not take is not cut.
+func TestCutKeepsWhatIsNotCopied(t *testing.T) {
+	tt, ed := newTester(t, "一二三", Options{})
+	defer tt.Close()
+	ed.doc.SetSelection(0, 2)
+	tt.FailClipboard(errors.New("busy"))
+	tt.Key(ui.Cmd, ui.KeyX)
+	if got := ed.doc.Text(); got != "一二三" {
+		t.Errorf("cut to nowhere, it is %q", got)
+	}
+	tt.FailClipboard(nil)
+	tt.Key(ui.Cmd, ui.KeyX)
+	if got := ed.doc.Text(); got != "三" || tt.Clipboard() != "一二" {
+		t.Errorf("cut, it is %q, and the clipboard has %q", got, tt.Clipboard())
 	}
 }

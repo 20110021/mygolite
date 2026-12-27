@@ -21,8 +21,12 @@ func (t source) byteOf(i int) int { return rope.ByteOfRune(t.text, i) }
 
 // Slice returns the runes from start to end.
 func (t source) Slice(start, end int) source {
-	a, z := t.byteOf(start), t.byteOf(end)
-	return newSource(rope.TextOf(t.text).Slice(a, max(a, z)))
+	return newSource(t.sliceString(start, end))
+}
+
+// sliceString reads a rune range without building another tree.
+func (t source) sliceString(start, end int) string {
+	return rope.TextOf(t.text).Slice(t.byteOf(start), t.byteOf(end))
 }
 
 // replace returns the text with the runes from start to end replaced by s.

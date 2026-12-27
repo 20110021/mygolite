@@ -104,9 +104,16 @@ func (s *recoveryStore) save(e recoveryEntry, write func(io.Writer) error) error
 	return s.writeIndex()
 }
 
-// remove forgets the copy of b.
+// remove forgets the copy of b if it is of no use: b has no unsaved changes,
+// or its file has what is as new, or the user discarded what the copy has.
 func (s *recoveryStore) remove(b *docBase) {
+	b.keeping.Lock()
+	defer b.keeping.Unlock()
 	b.mu.Lock()
+	if b.unsavedLocked() && b.backedUp > max(b.savedAt, b.discardedAt) {
+		b.mu.Unlock()
+		return
+	}
 	id := b.id
 	b.backedUp = 0
 	b.mu.Unlock()
@@ -255,6 +262,20 @@ func (b *docBase) backup() bool {
 		b.mu.Unlock()
 		return true
 	}
+	b.mu.Unlock()
+	return b.keepLocked(snap) == nil
+}
+
+// keepLocked writes snap as the recovery copy of b, unless it or the file
+// has newer content. b.io is held.
+func (b *docBase) keepLocked(snap docSnapshot) error {
+	b.keeping.Lock()
+	defer b.keeping.Unlock()
+	b.mu.Lock()
+	if snap.at < max(b.backedUp, b.savedAt) {
+		b.mu.Unlock()
+		return nil
+	}
 	e := recoveryEntry{ID: b.id, Path: b.path, Stamp: b.stamp}
 	if b.path == "" {
 		e.Name = b.name
@@ -262,7 +283,7 @@ func (b *docBase) backup() bool {
 	b.mu.Unlock()
 	if err := b.kind.recovery.save(e, snap.backup); err != nil {
 		log.Printf("mygo: documents: cannot write the recovery copy of %s: %v", e.Name+e.Path, err)
-		return false
+		return err
 	}
 	b.mu.Lock()
 	b.backedUp, b.backedUpPath = snap.at, e.Path
@@ -271,7 +292,7 @@ func (b *docBase) backup() bool {
 		b.dirtySince = time.Now() // edited while it was written
 	}
 	b.mu.Unlock()
-	return true
+	return nil
 }
 
 // backupMoved tells the recovery copy of b, if there is one, that b's file

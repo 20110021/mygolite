@@ -1,10 +1,13 @@
 package mygo
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -58,12 +61,23 @@ const (
 // anything: a document whose file another app changed is not written
 // (ErrDocumentChanged), but marked in conflict.
 func (b *docBase) write(target string, op writeOp) (bool, error) {
-	wrote, moved, err := b.writeHoldingIO(target, op)
+	wrote, moved, settle, err := b.writeHoldingIO(target, op)
+	for err == errLateWrite {
+		wrote, moved, settle, err = b.writeHoldingIO(target, op)
+	}
 	if !wrote || err != nil {
 		return false, err
 	}
+	// Equal is the app's and may read the document, or wait for the main
+	// thread, so it runs with no lock held — the same rule ImageCache.ask
+	// follows (0487c37b).
+	if settle != nil {
+		settle()
+	}
+	b.kind.recovery.remove(b)
 	// addRecent waits for the main thread, which may wait for io.
 	if moved {
+		b.backupMoved()
 		addRecent(target)
 		b.watch()
 	}
@@ -72,43 +86,66 @@ func (b *docBase) write(target string, op writeOp) (bool, error) {
 }
 
 // writeHoldingIO is the part of write that takes and holds io; moved tells
-// that the document became the file at target.
-func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, err error) {
+// that the document became the file at target, and settle, unless nil, is
+// markSaved's.
+func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, settle func() bool, err error) {
 	snap := b.ops.capture()
 	b.io.Lock()
 	defer b.io.Unlock()
 	b.mu.Lock()
 	if b.closed && op == writeAutosave {
 		b.mu.Unlock()
-		return false, false, nil
+		return false, false, nil, nil
 	}
-	known, deleted := b.stamp, b.deleted
+	if snap.at < b.savedAt {
+		// Another write, or a reload, came first with newer content.
+		b.mu.Unlock()
+		if op == writeSaveAs {
+			return false, false, nil, errLateWrite // the new file gets it too
+		}
+		return false, false, nil, nil
+	}
 	if op != writeSaveAs {
 		target = b.path // where a rename since moved it
 	}
+	known, deleted := b.stamp, b.deleted
+	own := target == b.path && !b.conflict && !deleted
 	b.mu.Unlock()
-	if op == writeSave || op == writeAutosave {
-		now, exists, err := statStamp(target)
-		if err != nil {
-			return false, false, err
-		}
-		if exists && (!now.same(known) || deleted) {
-			b.mu.Lock()
-			was := b.conflict
-			b.conflict, b.deleted = true, false
-			b.mu.Unlock()
-			if !was {
-				b.notify()
-			}
-			return false, false, ErrDocumentChanged
-		}
+	if own {
+		now, exists, _ := statStamp(target)
+		own = exists && now.same(known)
 	}
-	stamp, err := writeFileSafely(target, snap.write)
+	unchanged := func() error {
+		if op != writeSave && op != writeAutosave {
+			return nil
+		}
+		now, exists, err := statStamp(target)
+		if err != nil || !exists || now.same(known) && !deleted {
+			return err
+		}
+		b.mu.Lock()
+		was := b.conflict
+		b.conflict, b.deleted = true, false
+		b.mu.Unlock()
+		if !was {
+			b.notify()
+		}
+		return ErrDocumentChanged
+	}
+	if err := unchanged(); err != nil {
+		return false, false, nil, err
+	}
+	stamp, err := writeFileSafely(target, snap.write, unchanged, func() error { return b.keepLocked(snap) })
 	if err != nil {
-		return false, false, err
+		if own && stamp != (fileStamp{}) {
+			b.mu.Lock()
+			b.stamp = stamp // what the document knows, put back
+			b.mu.Unlock()
+		}
+		return false, false, nil, err
 	}
 	b.mu.Lock()
-	settle := b.ops.markSaved(snap)
+	settle = b.ops.markSaved(snap)
 	b.savedAt = snap.at
 	b.stamp = stamp
 	b.conflict, b.deleted = false, false
@@ -122,59 +159,108 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 		b.dirtySince = time.Now() // edited while it was written
 	}
 	b.scheduleLocked()
-	drop := !b.edited && b.backedUp != 0
 	b.mu.Unlock()
-	// Equal is the app's and may read the document, so it runs with the
-	// lock down — the same rule ImageCache.ask follows (0487c37b).
-	if settle != nil && settle() {
-		drop = true
-	}
-	if drop {
-		b.kind.recovery.remove(b)
-	}
-	return true, moved, nil
+	return true, moved, settle, nil
 }
 
-// reload reads b's file again and makes it the content.
+// errLateWrite tells that a Save As has older content than was written or
+// read since, and is to take it again.
+var errLateWrite = errors.New("mygo: the document changed before it was written")
+
+// reload reads b's file again and makes it the content, in place of the
+// changes made until now: ErrCanceled tells that the user made others since.
 func (b *docBase) reload() error {
-	b.io.Lock()
-	return b.reloadLocked(b.Path(), nil)
+	b.mu.Lock()
+	at := b.changes
+	b.mu.Unlock()
+	for {
+		// The main thread goes on with its events meanwhile, and one that
+		// writes the document waits for io: it must not be held by it.
+		r := offMain(func() docRead {
+			b.io.Lock()
+			return b.readHeld(b.Path())
+		})
+		switch replaced, stale := b.take(r, at, false); {
+		case r.err != nil:
+			return r.err
+		case stale:
+		case !replaced:
+			return ErrCanceled
+		default:
+			return nil
+		}
+	}
 }
 
-// reloadLocked is reload with io held, which it releases. With at, the
-// content is the user's when it changed since that change: the document
-// is in conflict instead.
-func (b *docBase) reloadLocked(path string, at *uint64) error {
-	v, stamp, err := b.kind.readFile(path)
-	if err != nil {
-		b.io.Unlock()
-		return err
-	}
+// docRead is what a document's file has.
+type docRead struct {
+	path     string
+	content  any
+	stamp    fileStamp
+	readOnly bool
+	// known is the stamp the document had before.
+	known fileStamp
+	err   error
+}
+
+// readHeld reads the file at path with io held, which it releases.
+func (b *docBase) readHeld(path string) docRead {
+	defer b.io.Unlock()
+	r := docRead{path: path}
 	b.mu.Lock()
-	if at != nil && b.changes != *at {
-		b.conflict, b.deleted = true, false
+	r.known = b.stamp
+	b.mu.Unlock()
+	if r.content, r.stamp, r.err = b.kind.readFile(path); r.err == nil {
+		r.readOnly = !fileWritable(path)
+	}
+	return r
+}
+
+// take makes r the content, unless the content changed since at: then it
+// stays, in conflict if the file was changed by another app. stale tells
+// that the document's file was written or moved meanwhile, and r is of no
+// use.
+//
+// The main thread, where the user edits the document, replaces the content
+// and tells the views in one go: an edit comes before, and is kept, or
+// after, to what the file has.
+func (b *docBase) take(r docRead, at uint64, conflict bool) (replaced, stale bool) {
+	if r.err != nil {
+		return false, false
+	}
+	onMain(func() { // dropped once the app has quit
+		// A write may wait for the main thread, so this doesn't wait for it.
+		if stale = !b.io.TryLock(); stale {
+			return
+		}
+		b.mu.Lock()
+		switch {
+		case b.path != r.path || b.stamp != r.known:
+			stale = true
+		case b.changes == at:
+			replaced = true
+			b.ops.replace(r.content)
+			b.stamp = r.stamp
+			b.conflict, b.deleted = false, false
+			b.readOnly = r.readOnly
+			b.dirtySince = time.Time{}
+			b.scheduleLocked()
+		case conflict:
+			b.conflict, b.deleted = true, false
+		}
 		b.mu.Unlock()
 		b.io.Unlock()
-		b.notify()
-		return nil
-	}
-	b.ops.replace(v)
-	b.stamp = stamp
-	b.conflict, b.deleted = false, false
-	b.readOnly = !fileWritable(path)
-	b.dirtySince = time.Time{}
-	b.scheduleLocked()
-	backedUp := b.backedUp != 0
-	b.mu.Unlock()
-	b.io.Unlock()
-	if backedUp {
+		if replaced {
+			fire(&b.onReload)
+		}
+	})
+	if replaced {
 		b.kind.recovery.remove(b)
 	}
-	postMain(func() {
-		fire(&b.onReload)
-	})
-	b.notify()
-	return nil
+	if !stale {
+		b.notify()
+	}
+	return replaced, stale
 }
 
 // writeFileSafely writes a file as NSDocument and GIO do: into a new file
@@ -183,19 +269,25 @@ func (b *docBase) reloadLocked(path string, at *uint64) error {
 // leaves half a file. A symlink's target is replaced, and a file with
 // other hard links, or in a directory the user can't create files in, is
 // written in place, as GIO does.
-func writeFileSafely(path string, write func(io.Writer) error) (fileStamp, error) {
+//
+// unchanged and keep may be nil. unchanged runs right before the file is
+// replaced or written over, and keep before it is written in place, to keep
+// what goes there elsewhere too, for a crash meanwhile: the file stays as
+// it is if either fails. With an error, the stamp is that of a file written
+// in place that has its old contents again, or zero.
+func writeFileSafely(path string, write func(io.Writer) error, unchanged, keep func() error) (fileStamp, error) {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
 	info, err := os.Stat(path)
 	exists := err == nil
 	if exists && fileLinks(info) > 1 {
-		return writeFileInPlace(path, write)
+		return writeFileInPlace(path, write, unchanged, keep)
 	}
 	tmp, err := createSibling(path)
 	if err != nil {
 		if exists && errors.Is(err, fs.ErrPermission) {
-			return writeFileInPlace(path, write)
+			return writeFileInPlace(path, write, unchanged, keep)
 		}
 		return fileStamp{}, err
 	}
@@ -203,6 +295,9 @@ func writeFileSafely(path string, write func(io.Writer) error) (fileStamp, error
 	err = writeAndSync(tmp, write)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && unchanged != nil {
+		err = unchanged()
 	}
 	replacing := err == nil
 	if replacing {
@@ -236,21 +331,93 @@ func createSibling(path string) (*os.File, error) {
 	return nil, errors.New("mygo: cannot create a temporary file next to " + path)
 }
 
-func writeFileInPlace(path string, write func(io.Writer) error) (fileStamp, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+// writeFileInPlace writes over the file at path, which keeps its links, or
+// puts back what it had if that fails.
+func writeFileInPlace(path string, write func(io.Writer) error, unchanged, keep func() error) (fileStamp, error) {
+	var b bytes.Buffer
+	if err := write(&b); err != nil {
+		return fileStamp{}, err
+	}
+	old, err := os.ReadFile(path)
 	if err != nil {
 		return fileStamp{}, err
 	}
-	err = writeAndSync(f, write)
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	for _, check := range []func() error{keep, unchanged} {
+		if check != nil {
+			if err := check(); err != nil {
+				return fileStamp{}, err
+			}
+		}
 	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return fileStamp{}, err
 	}
-	s, _, err := statStamp(path)
-	return s, err
+	if err = putInPlace(f, b.Bytes()); err != nil {
+		if rerr := putInPlace(f, old); rerr != nil {
+			f.Close()
+			if kept := rescue(path, old, rerr); kept != "" {
+				err = &rescuedError{err, kept}
+			}
+			return fileStamp{}, err
+		}
+	}
+	info, serr := f.Stat()
+	// Some file systems tell only now of what they failed to write: the
+	// document stays edited then, and keeps its recovery copy.
+	if cerr := f.Close(); serr == nil {
+		serr = cerr
+	}
+	if serr != nil {
+		return fileStamp{}, cmp.Or(err, serr)
+	}
+	return stampOf(info), err
 }
+
+// putInPlace makes b the contents of f; tests replace it. It writes over
+// what f has, and cuts the rest off only once that is on the disk, so that
+// one that is full or fails has room to put that back.
+var putInPlace = func(f *os.File, b []byte) error {
+	if _, err := f.WriteAt(b, 0); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Truncate(int64(len(b))); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// rescue keeps the contents that the file at path had and that could not be
+// put back, for err, in a file of its own in the app's data. It returns that
+// file, or "" if it can't be written.
+func rescue(path string, old []byte, err error) string {
+	data, perr := App.Path(PathUserData)
+	if perr == nil {
+		dir := filepath.Join(data, "Rescued")
+		to := filepath.Join(dir, randomText()[:8]+"-"+filepath.Base(path))
+		if perr = os.MkdirAll(dir, 0o700); perr == nil {
+			perr = writeAppFile(to, func(w io.Writer) error { _, err := w.Write(old); return err })
+		}
+		if perr == nil {
+			log.Printf("mygo: documents: cannot put back the contents of %s: %v; they are in %s", path, err, to)
+			return to
+		}
+	}
+	log.Printf("mygo: documents: cannot put back the contents of %s: %v; nor keep them: %v", path, err, perr)
+	return ""
+}
+
+// rescuedError is why a file could not be written, when what it had is in
+// the file at path instead.
+type rescuedError struct {
+	error
+	path string
+}
+
+func (e *rescuedError) Unwrap() error { return e.error }
 
 func writeAndSync(f *os.File, write func(io.Writer) error) error {
 	if err := write(f); err != nil {

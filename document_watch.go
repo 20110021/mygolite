@@ -112,7 +112,7 @@ func watchDocumentFile(ctx context.Context, path string) {
 		}
 		for _, b := range docs {
 			if moved != "" {
-				b.moved(moved)
+				b.moved(path, moved)
 			} else {
 				go b.checkDisk()
 			}
@@ -167,6 +167,13 @@ func documentsAt(path string) []*docBase {
 // (the look when the watch started, or a window focused), and the watch
 // doesn't look for what a document it finds deleted read.
 func (b *docBase) checkDisk() {
+	for !b.lookAtDisk() {
+	}
+}
+
+// lookAtDisk is checkDisk, and reports false when the file was written or
+// moved as it was read.
+func (b *docBase) lookAtDisk() bool {
 	b.io.Lock()
 	b.mu.Lock()
 	path, known, edited, closed := b.path, b.stamp, b.edited, b.closed
@@ -175,7 +182,7 @@ func (b *docBase) checkDisk() {
 	b.mu.Unlock()
 	if path == "" || closed {
 		b.io.Unlock()
-		return
+		return true
 	}
 	now, exists, err := statStamp(path)
 	if err == nil && !exists && !wasDeleted {
@@ -185,7 +192,7 @@ func (b *docBase) checkDisk() {
 	}
 	if err != nil {
 		b.io.Unlock()
-		return
+		return true
 	}
 	switch {
 	case !exists:
@@ -203,7 +210,7 @@ func (b *docBase) checkDisk() {
 		b.mu.Unlock()
 		b.io.Unlock()
 		if current && moved != "" {
-			b.moved(moved)
+			b.moved(path, moved)
 		} else if changed {
 			b.notify()
 		}
@@ -219,7 +226,8 @@ func (b *docBase) checkDisk() {
 		}
 	case !edited:
 		// An edit since edited was read is kept.
-		_ = b.reloadLocked(path, &at)
+		_, stale := b.take(b.readHeld(path), at, true)
+		return !stale
 	default:
 		b.mu.Lock()
 		changed := !b.conflict || b.deleted
@@ -230,13 +238,35 @@ func (b *docBase) checkDisk() {
 			b.notify()
 		}
 	}
+	return true
 }
 
-// moved follows b's file, which another app renamed to path.
-func (b *docBase) moved(path string) {
+// moved follows b's file, which another app renamed from from to path.
+//
+// The news can be late: the document has become another file since, or its
+// file was written at from again.
+func (b *docBase) moved(from, path string) {
+	b.io.Lock()
+	there := false
+	if now, err := os.Stat(from); err == nil {
+		// Only its case changed, on a disk that ignores that.
+		at, err := os.Stat(path)
+		there = err != nil || !os.SameFile(now, at)
+	}
 	b.mu.Lock()
-	b.path = path
+	current := b.path == from
+	if current && !there {
+		b.path = path
+	}
 	b.mu.Unlock()
+	b.io.Unlock()
+	if !current {
+		return
+	}
+	if there {
+		go b.checkDisk()
+		return
+	}
 	b.backupMoved()
 	addRecent(path)
 	b.watch()

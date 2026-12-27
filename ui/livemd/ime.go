@@ -15,7 +15,7 @@ import (
 // its ranges, in UTF-16 units of the text with the composition, which is
 // a virtual insertion at the caret until it is committed. An input
 // method's edit, from the selection its first marked text replaces to its
-// commit, is one step of undo.
+// commit, is one step of undo; given up, it leaves the selection as it was.
 
 var (
 	_ ui.TextInputClient          = (*editor)(nil)
@@ -53,6 +53,24 @@ func (ed *editor) imeReplace(a, z int, s string) {
 	if ed.imeEdit {
 		ed.imeStep = true
 	}
+}
+
+// takeBack puts back the selection that a composition given up had
+// replaced, as if nothing had been typed, and reports whether it did: not
+// once the text changed since. The input method's edit goes on, as it may
+// still commit a text in place of the selection.
+func (ed *editor) takeBack() bool {
+	cut := ed.imeCut
+	ed.imeCut = 0
+	if cut == 0 || cut != ed.doc.version {
+		return false
+	}
+	ed.dropCompose()
+	ed.imeEdit, ed.imeStep = true, false
+	ed.doc.takeBack()
+	ed.sync()
+	ed.changed()
+	return true
 }
 
 // units returns the UTF-16 offset of rune i of the text.
@@ -119,18 +137,18 @@ func (ed *editor) TextForRange(r ui.TextInputRange) (string, ui.TextInputRange) 
 	got := ui.TextInputRange{Start: ed.virtualUnits(a), End: ed.virtualUnits(z)}
 	n := ed.composeRunes()
 	if n == 0 {
-		return ed.text.Slice(a, z).String(), got
+		return ed.text.sliceString(a, z), got
 	}
 	var out strings.Builder
 	if a < ed.caret {
-		out.WriteString(ed.text.Slice(a, min(z, ed.caret)).String())
+		out.WriteString(ed.text.sliceString(a, min(z, ed.caret)))
 	}
 	if a < ed.caret+n && z > ed.caret {
 		s := ed.compose
 		out.WriteString(s[runeOffset(s, max(0, a-ed.caret)):runeOffset(s, min(n, z-ed.caret))])
 	}
 	if z > ed.caret+n {
-		out.WriteString(ed.text.Slice(max(a-n, ed.caret), z-n).String())
+		out.WriteString(ed.text.sliceString(max(a-n, ed.caret), z-n))
 	}
 	return out.String(), got
 }
@@ -164,9 +182,13 @@ func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
 	ed.sync()
 	s = normalizeNewlines(s)
 	switch {
+	case r == nil && s == "" && ed.takeBack():
 	case r == nil && (ed.compose != "" || ed.imeEdit):
 		ed.setCompose("", 0)
-		ed.imeReplace(ed.caret, ed.caret, s)
+		// What a composition given up put back is still selected.
+		if a, z := ed.selection(); s != "" || a == z {
+			ed.imeReplace(a, z, s)
+		}
 	case r == nil:
 		ed.insert(s)
 	default:
@@ -182,7 +204,7 @@ func (ed *editor) ReplaceText(r *ui.TextInputRange, s string) {
 		ed.imeReplace(a, z, s)
 	}
 	ed.dropCompose()
-	ed.imeEdit, ed.imeStep = false, false
+	ed.imeEdit, ed.imeStep, ed.imeCut = false, false, 0
 	ed.reveal, ed.roomy = true, true
 	ed.refresh()
 	if s != "" {
@@ -206,7 +228,7 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	}
 	ed.sync()
 	s = normalizeNewlines(s)
-	if s == "" && r == nil && ed.compose == "" && !ed.imeEdit {
+	if s == "" && r == nil && (ed.compose == "" || ed.takeBack()) {
 		return
 	}
 	if r == nil {
@@ -227,7 +249,11 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 		ed.commitCompose()
 		ed.imeEdit, ed.imeStep = true, edit
 		if a != z {
+			from, to := ed.selection()
 			ed.imeReplace(a, z, "")
+			if !edit && a == from && z == to {
+				ed.imeCut = ed.doc.version
+			}
 		}
 	}
 	if selected.Start > selected.End {

@@ -462,10 +462,10 @@ type docBase struct {
 	readOnly, conflict, deleted bool
 	window                      *Window
 	closed                      bool
-	// discarded tells that the user chose not to save the changes of the
-	// closing document; watched is the file watched for it.
-	discarded bool
-	watched   string
+	// discardedAt is the change up to which the user chose not to save the
+	// closing document (0: none); watched is the file watched for it.
+	discardedAt uint64
+	watched     string
 	// dirtySince is when the oldest change not autosaved was made.
 	dirtySince time.Time
 	timer      *time.Timer
@@ -473,6 +473,9 @@ type docBase struct {
 	// io serializes the reads and writes of the document's file and
 	// recovery copy.
 	io sync.Mutex
+	// keeping serializes the writes and the removal of the recovery copy
+	// with what backedUp says of it. It is taken after io, before mu.
+	keeping sync.Mutex
 
 	// Main thread only.
 	closing bool
@@ -621,17 +624,21 @@ func (b *docBase) SaveAs(path string) error {
 }
 
 // SaveAnyway writes the document to its file even when another app
-// changed the file since the document read it.
+// changed the file since the document read it. When that fails and what the
+// file had can't be put back, it tells the user where that is now.
 func (b *docBase) SaveAnyway() error {
 	path := b.Path()
 	if path == "" {
 		return b.saveInteractive(true)
 	}
 	_, err := b.write(path, writeOverwrite)
+	b.tellRescued(err)
 	return err
 }
 
 // Revert reads the document's file again, discarding the unsaved changes.
+// It returns ErrCanceled, and leaves the document as it is, when the user
+// edits it meanwhile.
 func (b *docBase) Revert() error {
 	if b.Path() == "" {
 		return errors.New("mygo: an untitled document has no file to revert to")
@@ -717,9 +724,11 @@ func (b *docBase) persist() {
 		return
 	}
 	if in {
-		if _, err := b.write(path, writeAutosave); err == nil {
+		_, err := b.write(path, writeAutosave)
+		if err == nil {
 			return
 		}
+		defer b.tellRescued(err)
 	}
 	b.backup()
 }

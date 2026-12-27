@@ -236,6 +236,10 @@ func (d *Document) replaceAt(start, end int, s string, at int, typing bool) {
 // changed notes that the runes from start to oldEnd became those from start
 // to newEnd.
 func (d *Document) changed(start, oldEnd, newEnd int) {
+	// SetPlain and SetIndent discard the parser before reporting the change.
+	if d.md == nil && d.mdVersion != 0 {
+		d.mdText, d.mdVersion = source{}, 0
+	}
 	d.version++
 	d.log = append(d.log, change{d.version, start, oldEnd, newEnd})
 	if len(d.log) > 256 {
@@ -298,7 +302,7 @@ func (d *Document) parsed() *parser.Document {
 		d.md.Set(d.text.String())
 	} else if d.mdVersion != d.version {
 		if c, ok := d.since(d.mdVersion); ok {
-			d.md.Edit(d.mdText.byteOf(c.start), d.mdText.byteOf(c.oldEnd), d.text.Slice(c.start, c.newEnd).String())
+			d.md.Edit(d.mdText.byteOf(c.start), d.mdText.byteOf(c.oldEnd), d.text.sliceString(c.start, c.newEnd))
 		} else {
 			d.md.Set(d.text.String())
 		}
@@ -329,6 +333,15 @@ func (d *Document) Undo() {
 		d.setSelection(s.selBefore[0], s.selBefore[1])
 		d.redo = append(d.redo, s)
 	}
+}
+
+// takeBack undoes the last step, which leaves nothing to redo.
+func (d *Document) takeBack() {
+	d.Undo()
+	d.lock()
+	defer d.unlock()
+	clear(d.redo)
+	d.redo = d.redo[:0]
 }
 
 func (d *Document) Redo() {

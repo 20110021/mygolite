@@ -187,6 +187,7 @@
   "changedOnDiskDetail": "“仍然保存”会用你的版本替换它。“还原”会放弃你的更改并显示磁盘上的版本。",
   "alreadyExists": "此位置已存在名为“{name}”的项目。要替换它吗？",
   "alreadyExistsDetail": "替换将覆盖它当前的内容。",
+  "documentRescued": "原文件内容未能写回，已另存至：\n{path}",
   "revertQuestion": "要将“{name}”还原到上次保存的版本吗？",
   "revertDetail": "你当前的更改将会丢失。",
   "reviewBeforeQuitting": "你有 {n} 个“{app}”文稿包含未保存的更改。要在退出前检查这些更改吗？",
