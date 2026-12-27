@@ -46,26 +46,28 @@ func (d *Document) History(limit int) []byte {
 	// Each list ends with a 0, where another step has a 1.
 	limit -= len(b) + 2 + historyEnd
 	none := true
-	add := func(h hop) bool {
+	add := func(h hop, text source, end int) bool {
+		a, z := text.byteOf(h.start), text.byteOf(end)
 		was := len(b)
-		b = h.append(append(b, 1))
-		if limit -= len(b) - was; limit < 0 {
+		b = h.appendHeader(append(b, 1), z-a)
+		if limit -= len(b) - was + (z - a); limit < 0 {
 			b = b[:was]
 			return false
 		}
+		b = append(b, rope.TextOf(text.text).Slice(a, z)...)
 		none = false
 		return true
 	}
 	for i := len(d.undo) - 1; i >= 0; i-- {
 		s := &d.undo[i]
-		if !add(hop{s.start, s.newEnd, s.before.Slice(s.start, s.oldEnd).String(), s.before.size(), s.selBefore, s.selAfter}) {
+		if !add(hop{s.start, s.newEnd, "", s.before.size(), s.selBefore, s.selAfter}, s.before, s.oldEnd) {
 			break
 		}
 	}
 	b = append(b, 0)
 	for i := len(d.redo) - 1; i >= 0 && limit >= 0; i-- {
 		s := &d.redo[i]
-		if !add(hop{s.start, s.oldEnd, s.after.Slice(s.start, s.newEnd).String(), s.after.size(), s.selBefore, s.selAfter}) {
+		if !add(hop{s.start, s.oldEnd, "", s.after.size(), s.selBefore, s.selAfter}, s.after, s.newEnd) {
 			break
 		}
 	}
@@ -117,11 +119,11 @@ func (d *Document) SetHistory(h []byte) bool {
 	return true
 }
 
-func (h hop) append(b []byte) []byte {
-	for _, n := range [...]int{h.start, h.end - h.start, h.size, h.selBefore[0], h.selBefore[1], h.selAfter[0], h.selAfter[1], len(h.with)} {
+func (h hop) appendHeader(b []byte, size int) []byte {
+	for _, n := range [...]int{h.start, h.end - h.start, h.size, h.selBefore[0], h.selBefore[1], h.selAfter[0], h.selAfter[1], size} {
 		b = binary.AppendUvarint(b, uint64(n))
 	}
-	return append(b, h.with...)
+	return b
 }
 
 // hopReader reads what is left of a history.
