@@ -353,10 +353,9 @@ func writeFileInPlace(path string, write func(io.Writer) error, unchanged, keep 
 	if err != nil {
 		return fileStamp{}, err
 	}
-	// What putInPlace has flushed, closing the file loses no more.
-	defer f.Close()
 	if err = putInPlace(f, b.Bytes()); err != nil {
 		if rerr := putInPlace(f, old); rerr != nil {
+			f.Close()
 			if kept := rescue(path, old, rerr); kept != "" {
 				err = &rescuedError{err, kept}
 			}
@@ -364,6 +363,11 @@ func writeFileInPlace(path string, write func(io.Writer) error, unchanged, keep 
 		}
 	}
 	info, serr := f.Stat()
+	// Some file systems tell only now of what they failed to write: the
+	// document stays edited then, and keeps its recovery copy.
+	if cerr := f.Close(); serr == nil {
+		serr = cerr
+	}
 	if serr != nil {
 		return fileStamp{}, cmp.Or(err, serr)
 	}
