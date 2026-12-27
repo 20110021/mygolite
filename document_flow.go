@@ -722,8 +722,19 @@ func showDocumentError(parent *Window, message string, err error) {
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		detail = pe.Err.Error()
 	}
+	if r, ok := errors.AsType[*rescuedError](err); ok {
+		detail += "\n\n" + menuMessages().DocumentRescued(r.path)
+	}
 	if _, derr := Dialog.Message(MessageOptions{Parent: parent, Type: MessageError, Message: message, Detail: detail}); derr != nil {
 		log.Printf("mygo: documents: %s %v", message, err)
+	}
+}
+
+// tellRescued tells the user of what a write that says nothing of its error
+// had to put in another file.
+func (b *docBase) tellRescued(err error) {
+	if _, ok := errors.AsType[*rescuedError](err); ok {
+		showDocumentError(b.parent(), menuMessages().DocumentFailed("saved", b.Name()), err)
 	}
 }
 

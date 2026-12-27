@@ -187,6 +187,7 @@
   "changedOnDiskDetail": "「仍要儲存」會以你的版本取代它。「回復」會放棄你的變更並顯示磁碟上的版本。",
   "alreadyExists": "此位置已有名為「{name}」的項目。要取代它嗎？",
   "alreadyExistsDetail": "取代會覆寫它目前的內容。",
+  "documentRescued": "原檔案內容未能寫回，已另存至：\n{path}",
   "revertQuestion": "要將「{name}」回復到上次儲存的版本嗎？",
   "revertDetail": "你目前的變更將會遺失。",
   "reviewBeforeQuitting": "你有 {n} 份「{app}」文件包含未儲存的變更。要在結束前檢查這些變更嗎？",

@@ -3124,6 +3124,24 @@ func (msgs Messages) AlreadyExistsDetail() string {
 	return Catalog.Format(msgs.locale, "alreadyExistsDetail", nil)
 }
 
+// DocumentRescued says "The file’s original contents could not be put back. They were saved to:\n{path}"
+// in the language the app shows.
+//
+// Follows why a document could not be saved, when what its file had could
+// not be put back either; path is the file it was saved to instead.
+func DocumentRescued(path string) string {
+	return Catalog.Say("documentRescued", map[string]any{"path": path})
+}
+
+// DocumentRescued says "The file’s original contents could not be put back. They were saved to:\n{path}"
+// in the language of msgs.
+//
+// Follows why a document could not be saved, when what its file had could
+// not be put back either; path is the file it was saved to instead.
+func (msgs Messages) DocumentRescued(path string) string {
+	return Catalog.Format(msgs.locale, "documentRescued", map[string]any{"path": path})
+}
+
 // RevertQuestion says "Do you want to revert “{name}” to the last saved version?"
 // in the language the app shows.
 //

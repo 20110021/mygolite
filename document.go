@@ -624,13 +624,15 @@ func (b *docBase) SaveAs(path string) error {
 }
 
 // SaveAnyway writes the document to its file even when another app
-// changed the file since the document read it.
+// changed the file since the document read it. When that fails and what the
+// file had can't be put back, it tells the user where that is now.
 func (b *docBase) SaveAnyway() error {
 	path := b.Path()
 	if path == "" {
 		return b.saveInteractive(true)
 	}
 	_, err := b.write(path, writeOverwrite)
+	b.tellRescued(err)
 	return err
 }
 
@@ -722,9 +724,11 @@ func (b *docBase) persist() {
 		return
 	}
 	if in {
-		if _, err := b.write(path, writeAutosave); err == nil {
+		_, err := b.write(path, writeAutosave)
+		if err == nil {
 			return
 		}
+		defer b.tellRescued(err)
 	}
 	b.backup()
 }

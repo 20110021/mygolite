@@ -900,6 +900,10 @@
   "@alreadyExistsDetail": {
     "description": "Explains alreadyExists."
   },
+  "documentRescued": "The file’s original contents could not be put back. They were saved to:\n{path}",
+  "@documentRescued": {
+    "description": "Follows why a document could not be saved, when what its file had could not be put back either; path is the file it was saved to instead."
+  },
   "revertQuestion": "Do you want to revert “{name}” to the last saved version?",
   "@revertQuestion": {
     "description": "Asks whether to revert a document to its file.",

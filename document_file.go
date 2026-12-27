@@ -356,7 +356,9 @@ func writeFileInPlace(path string, write func(io.Writer) error, unchanged, keep 
 	defer f.Close()
 	if err = putInPlace(f, b.Bytes()); err != nil {
 		if rerr := putInPlace(f, old); rerr != nil {
-			rescue(path, old, rerr)
+			if kept := rescue(path, old, rerr); kept != "" {
+				err = &rescuedError{err, kept}
+			}
 			return fileStamp{}, err
 		}
 	}
@@ -384,8 +386,9 @@ var putInPlace = func(f *os.File, b []byte) error {
 }
 
 // rescue keeps the contents that the file at path had and that could not be
-// put back, for err, in a file of its own in the app's data.
-func rescue(path string, old []byte, err error) {
+// put back, for err, in a file of its own in the app's data. It returns that
+// file, or "" if it can't be written.
+func rescue(path string, old []byte, err error) string {
 	data, perr := App.Path(PathUserData)
 	if perr == nil {
 		dir := filepath.Join(data, "Rescued")
@@ -395,11 +398,21 @@ func rescue(path string, old []byte, err error) {
 		}
 		if perr == nil {
 			log.Printf("mygo: documents: cannot put back the contents of %s: %v; they are in %s", path, err, to)
-			return
+			return to
 		}
 	}
 	log.Printf("mygo: documents: cannot put back the contents of %s: %v; nor keep them: %v", path, err, perr)
+	return ""
 }
+
+// rescuedError is why a file could not be written, when what it had is in
+// the file at path instead.
+type rescuedError struct {
+	error
+	path string
+}
+
+func (e *rescuedError) Unwrap() error { return e.error }
 
 func writeAndSync(f *os.File, write func(io.Writer) error) error {
 	if err := write(f); err != nil {

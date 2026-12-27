@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/wait"
 )
 
@@ -505,13 +506,35 @@ func TestDocumentPuttingBackFails(t *testing.T) {
 	put := putInPlace
 	defer func() { putInPlace = put }()
 	putInPlace = func(f *os.File, b []byte) error { f.Truncate(2); return full }
-	if err := d.Save(); !errors.Is(err, full) || !d.IsEdited() {
-		t.Errorf("saved: %v, edited %v", err, d.IsEdited())
-	}
 	data, _ := App.Path(PathUserData)
-	kept, _ := filepath.Glob(filepath.Join(data, "Rescued", "*a.txt"))
-	if len(kept) != 1 || readString(t, kept[0]) != "the whole old text" {
-		t.Errorf("kept %q", kept)
+	for i, save := range []func(){
+		func() { d.saveOrShow() },
+		func() { d.SaveAnyway() },
+		func() { d.kind.autosave = AutosaveInPlace; d.persist() },
+	} {
+		putInPlace = put
+		os.WriteFile(path, []byte("the whole old text"), 0o644)
+		if err := d.Revert(); err != nil {
+			t.Fatal(err)
+		}
+		d.Set("new")
+		putInPlace = func(f *os.File, b []byte) error { f.Truncate(2); return full }
+		var said []string
+		onMain(func() {
+			fb.OnMessageBox = func(o *platform.MessageBoxOptions) platform.MessageBoxResult {
+				said = append(said, o.Detail)
+				return platform.MessageBoxResult{}
+			}
+		})
+		save()
+		kept, _ := filepath.Glob(filepath.Join(data, "Rescued", "*a.txt"))
+		if len(kept) != 1 || readString(t, kept[0]) != "the whole old text" || !d.IsEdited() {
+			t.Fatalf("%d: kept %q, edited %v", i, kept, d.IsEdited())
+		}
+		if want := "disk full\n\n" + menuMessages().DocumentRescued(kept[0]); !slices.Equal(said, []string{want}) {
+			t.Errorf("%d: said %q, want %q", i, said, want)
+		}
+		os.Remove(kept[0])
 	}
 }
 
