@@ -1096,3 +1096,27 @@ func TestDocumentFilesOnTheCommandLine(t *testing.T) {
 		t.Errorf("fileArgs = %q, want %q", got, want)
 	}
 }
+
+// Windows' Open dialog lists the files of every type first, the others' those
+// of the types they are given.
+func TestOpenFilters(t *testing.T) {
+	is := func(got, want []FileFilter) {
+		t.Helper()
+		if !slices.EqualFunc(got, want, func(a, b FileFilter) bool {
+			return a.Name == b.Name && slices.Equal(a.Extensions, b.Extensions)
+		}) {
+			t.Errorf("the dialog lists %+v, want %+v", got, want)
+		}
+	}
+	one := FileFilter{Name: "Markdown", Extensions: []string{"md", "markdown"}}
+	two := FileFilter{Name: "Text", Extensions: []string{"txt", "md"}}
+	all := FileFilter{Name: "All", Extensions: []string{"md", "markdown", "txt"}}
+	is([]FileFilter{anyOf("All", []FileFilter{one, two})}, []FileFilter{all})
+	is(openFilters([]FileFilter{one}), []FileFilter{one})
+	want := []FileFilter{one, two}
+	if runtime.GOOS == "windows" {
+		all.Name = menuMessages().DocumentTypes()
+		want = []FileFilter{all, one, two}
+	}
+	is(openFilters([]FileFilter{one, two}), want)
+}

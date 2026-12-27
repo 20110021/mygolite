@@ -187,6 +187,7 @@
   "changedOnDiskDetail": "“このまま保存”を選ぶと、あなたのバージョンで置き換えます。“復帰”を選ぶと、変更内容を破棄してディスク上のバージョンを表示します。",
   "alreadyExists": "“{name}”という名前の項目はこの場所にすでに存在します。置き換えますか？",
   "alreadyExistsDetail": "置き換えると、現在の内容は上書きされます。",
+  "documentTypes": "対応ファイル",
   "documentRescued": "元のファイルの内容を書き戻せなかったため、次の場所に保存しました：\n{path}",
   "revertQuestion": "“{name}”を最後に保存したバージョンに戻しますか？",
   "revertDetail": "現在の変更内容は失われます。",

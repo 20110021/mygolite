@@ -3124,6 +3124,24 @@ func (msgs Messages) AlreadyExistsDetail() string {
 	return Catalog.Format(msgs.locale, "alreadyExistsDetail", nil)
 }
 
+// DocumentTypes says "Supported Files"
+// in the language the app shows.
+//
+// The type of files the Open dialog lists first on Windows: those of every
+// kind the app opens.
+func DocumentTypes() string {
+	return Catalog.Say("documentTypes", nil)
+}
+
+// DocumentTypes says "Supported Files"
+// in the language of msgs.
+//
+// The type of files the Open dialog lists first on Windows: those of every
+// kind the app opens.
+func (msgs Messages) DocumentTypes() string {
+	return Catalog.Format(msgs.locale, "documentTypes", nil)
+}
+
 // DocumentRescued says "The file’s original contents could not be put back. They were saved to:\n{path}"
 // in the language the app shows.
 //
