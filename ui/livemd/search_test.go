@@ -2,6 +2,7 @@ package livemd
 
 import (
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -201,4 +202,45 @@ func BenchmarkSearch(b *testing.B) {
 			d.Undo()
 		}
 	})
+}
+
+// Matches updated around edits are those a search from the start finds, also
+// where matches could overlap, or letters differ in case or in bytes.
+func TestSearchFollowsEdits(t *testing.T) {
+	queries := []string{"a", "aa", "aba", "Aa", "文", "文文", "a文", "i", "\n"}
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 0))
+		letters := [][]rune{[]rune("a"), []rune("aAb\n"), []rune("文字a\n"), []rune("İiIıa")}[seed%4]
+		some := func(n int) string {
+			b := make([]rune, r.IntN(n+1))
+			for i := range b {
+				b[i] = letters[r.IntN(len(letters))]
+			}
+			return string(b)
+		}
+		d := NewDocument(some(60))
+		s := NewSearch(d)
+		s.query = queries[r.IntN(len(queries))]
+		s.matches()
+		for range 40 {
+			for range 1 + r.IntN(3) {
+				a := r.IntN(d.Len() + 1)
+				switch r.IntN(8) {
+				case 0:
+					d.Undo()
+				case 1:
+					d.Redo()
+				case 2:
+					d.Reload(some(60))
+				default:
+					d.replace(a, min(d.Len(), a+r.IntN(6)), some(5), false)
+				}
+			}
+			whole := NewSearch(d)
+			whole.query = s.query
+			if got, want := s.matches(), whole.matches(); !slices.Equal(got, want) {
+				t.Fatalf("seed %d: %q in %q is at %v, want %v", seed, s.query, d.Text(), got, want)
+			}
+		}
+	}
 }
