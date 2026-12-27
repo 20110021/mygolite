@@ -375,3 +375,26 @@ func TestDocumentQuitAsksInOrder(t *testing.T) {
 		}
 	}
 }
+
+// A rename seen late is not of the file the document is by then, or was
+// written again.
+func TestDocumentLateRename(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	path := writeTemp(t, "a.txt", "one")
+	d, _ := ds.Open(path)
+	renamed := filepath.Join(filepath.Dir(path), "b.txt")
+	os.WriteFile(renamed, []byte("one"), 0o644)
+	d.moved(path, renamed)
+	if got := d.Path(); got != path {
+		t.Errorf("the document is %s, though its file is there", got)
+	}
+	os.Remove(path)
+	other := filepath.Join(filepath.Dir(path), "c.txt")
+	if err := d.SaveAs(other); err != nil {
+		t.Fatal(err)
+	}
+	d.moved(path, renamed)
+	if got := d.Path(); got != other {
+		t.Errorf("the document is %s, not what it was saved as", got)
+	}
+}

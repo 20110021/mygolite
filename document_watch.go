@@ -112,7 +112,7 @@ func watchDocumentFile(ctx context.Context, path string) {
 		}
 		for _, b := range docs {
 			if moved != "" {
-				b.moved(moved)
+				b.moved(path, moved)
 			} else {
 				go b.checkDisk()
 			}
@@ -203,7 +203,7 @@ func (b *docBase) checkDisk() {
 		b.mu.Unlock()
 		b.io.Unlock()
 		if current && moved != "" {
-			b.moved(moved)
+			b.moved(path, moved)
 		} else if changed {
 			b.notify()
 		}
@@ -234,11 +234,32 @@ func (b *docBase) checkDisk() {
 	}
 }
 
-// moved follows b's file, which another app renamed to path.
-func (b *docBase) moved(path string) {
+// moved follows b's file, which another app renamed from from to path.
+//
+// The news can be late: the document has become another file since, or its
+// file was written at from again.
+func (b *docBase) moved(from, path string) {
+	b.io.Lock()
+	there := false
+	if now, err := os.Stat(from); err == nil {
+		// Only its case changed, on a disk that ignores that.
+		at, err := os.Stat(path)
+		there = err != nil || !os.SameFile(now, at)
+	}
 	b.mu.Lock()
-	b.path = path
+	current := b.path == from
+	if current && !there {
+		b.path = path
+	}
 	b.mu.Unlock()
+	b.io.Unlock()
+	if !current {
+		return
+	}
+	if there {
+		go b.checkDisk()
+		return
+	}
 	b.backupMoved()
 	addRecent(path)
 	b.watch()
