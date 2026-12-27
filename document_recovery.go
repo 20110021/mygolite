@@ -104,8 +104,14 @@ func (s *recoveryStore) save(e recoveryEntry, write func(io.Writer) error) error
 	return s.writeIndex()
 }
 
-// remove forgets the copy of b.
+// remove forgets the copy of b, unless b has unsaved changes: it was edited
+// since the copy was found to be of no use.
 func (s *recoveryStore) remove(b *docBase) {
+	b.keeping.Lock()
+	defer b.keeping.Unlock()
+	if b.unsaved() {
+		return
+	}
 	b.mu.Lock()
 	id := b.id
 	b.backedUp = 0
@@ -251,8 +257,7 @@ func (b *docBase) backup() bool {
 	b.io.Lock()
 	defer b.io.Unlock()
 	b.mu.Lock()
-	// A write that came first may have kept newer content.
-	if !b.edited || snap.at < max(b.backedUp, b.savedAt) || snap.at == b.backedUp && b.path == b.backedUpPath {
+	if !b.edited || snap.at == b.backedUp && b.path == b.backedUpPath {
 		b.mu.Unlock()
 		return true
 	}
@@ -260,9 +265,16 @@ func (b *docBase) backup() bool {
 	return b.keepLocked(snap) == nil
 }
 
-// keepLocked writes snap as the recovery copy of b. b.io is held.
+// keepLocked writes snap as the recovery copy of b, unless it or the file
+// has newer content. b.io is held.
 func (b *docBase) keepLocked(snap docSnapshot) error {
+	b.keeping.Lock()
+	defer b.keeping.Unlock()
 	b.mu.Lock()
+	if snap.at < max(b.backedUp, b.savedAt) {
+		b.mu.Unlock()
+		return nil
+	}
 	e := recoveryEntry{ID: b.id, Path: b.path, Stamp: b.stamp}
 	if b.path == "" {
 		e.Name = b.name

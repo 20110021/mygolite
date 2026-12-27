@@ -473,6 +473,9 @@ type docBase struct {
 	// io serializes the reads and writes of the document's file and
 	// recovery copy.
 	io sync.Mutex
+	// keeping serializes the writes and the removal of the recovery copy
+	// with what backedUp says of it. It is taken after io, before mu.
+	keeping sync.Mutex
 
 	// Main thread only.
 	closing bool
@@ -632,6 +635,8 @@ func (b *docBase) SaveAnyway() error {
 }
 
 // Revert reads the document's file again, discarding the unsaved changes.
+// It returns ErrCanceled, and leaves the document as it is, when the user
+// edits it meanwhile.
 func (b *docBase) Revert() error {
 	if b.Path() == "" {
 		return errors.New("mygo: an untitled document has no file to revert to")

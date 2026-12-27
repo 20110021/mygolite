@@ -294,10 +294,129 @@ func TestDocumentChangedWhileWriting(t *testing.T) {
 	}
 }
 
+// Reverting discards what was changed before it, not what is typed while the
+// file is read.
+func TestDocumentEditDuringRevert(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	path := writeTemp(t, "a.txt", "one")
+	d, _ := ds.Open(path)
+	d.Set("two")
+	read := ds.kind.read
+	ds.kind.read = func(r io.Reader) (any, error) {
+		d.Set("two, typed")
+		return read(r)
+	}
+	if err := d.Revert(); !errors.Is(err, ErrCanceled) {
+		t.Errorf("reverted: %v", err)
+	}
+	if d.Content() != "two, typed" || !d.IsEdited() || d.HasConflict() {
+		t.Errorf("content %q, edited %v, conflict %v", d.Content(), d.IsEdited(), d.HasConflict())
+	}
+	ds.kind.read = read
+	if err := d.Revert(); err != nil || d.Content() != "one" || d.IsEdited() {
+		t.Errorf("reverted: %v, content %q, edited %v", err, d.Content(), d.IsEdited())
+	}
+}
+
+// Reverted on the main thread, which goes on with its events meanwhile, a
+// document can be saved by one of them.
+func TestDocumentSaveDuringRevert(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	path := writeTemp(t, "a.txt", "one")
+	d, _ := ds.Open(path)
+	d.Set("two")
+	read := ds.kind.read
+	var first sync.Once
+	saving, saved, reverted := make(chan struct{}), make(chan error, 1), make(chan error, 1)
+	ds.kind.read = func(r io.Reader) (any, error) {
+		first.Do(func() {
+			postMain(func() { close(saving); saved <- d.Save() })
+			<-saving
+		})
+		return read(r)
+	}
+	postMain(func() { reverted <- d.Revert() })
+	if err := wait.For(t, "the save", saved); err != nil {
+		t.Error(err)
+	}
+	if err := wait.For(t, "the revert", reverted); err != nil {
+		t.Error(err)
+	}
+	if got := readString(t, path); d.Content() != got || d.IsEdited() {
+		t.Errorf("content %q, file %q, edited %v", d.Content(), got, d.IsEdited())
+	}
+}
+
+// A Save As that comes late writes what the document has by then.
+func TestDocumentLateSaveAs(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	path := writeTemp(t, "a.txt", "v0")
+	d, _ := ds.Open(path)
+	ops := &olderOps{docOps: d.ops}
+	d.ops = ops
+	defer func() { d.ops = ops.docOps }()
+	for _, target := range []string{path, filepath.Join(t.TempDir(), "b.txt")} {
+		d.Set("v1")
+		old := ops.capture()
+		d.Set("v2")
+		if err := d.Save(); err != nil {
+			t.Fatal(err)
+		}
+		ops.snap = &old
+		if err := d.SaveAs(target); err != nil {
+			t.Fatal(err)
+		}
+		if got := readString(t, target); got != "v2" || d.IsEdited() || d.Path() != target {
+			t.Errorf("%s has %q, edited %v, the document is %s", target, got, d.IsEdited(), d.Path())
+		}
+	}
+}
+
 // recoveryCopy returns what the recovery copy of d has.
 func recoveryCopy(t *testing.T, d *Document[string]) string {
 	t.Helper()
 	return readString(t, filepath.Join(d.kind.recovery.dir, d.id))
+}
+
+// A late write in place keeps the newer recovery copy there is.
+func TestDocumentLateWriteInPlace(t *testing.T) {
+	path := linked(t, "v0")
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(path)
+	d.Set("v1")
+	old := d.ops.capture()
+	d.Set("v2")
+	if !d.backup() {
+		t.Fatal("no recovery copy")
+	}
+	ops := &olderOps{docOps: d.ops, snap: &old}
+	d.ops = ops
+	defer func() { d.ops = ops.docOps }()
+	if _, err := d.write(path, writeSave); err != nil {
+		t.Fatal(err)
+	}
+	if got := recoveryCopy(t, d); got != "v2" || !d.IsEdited() {
+		t.Errorf("the recovery copy has %q, edited %v", got, d.IsEdited())
+	}
+}
+
+// Removing a recovery copy of no use leaves one made since.
+func TestDocumentLateRemove(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d, _ := ds.Open(writeTemp(t, "a.txt", "v0"))
+	d.Set("v1")
+	d.backup()
+	if err := d.Revert(); err != nil {
+		t.Fatal(err)
+	}
+	d.Set("v2")
+	if !d.backup() {
+		t.Fatal("no recovery copy")
+	}
+	d.kind.recovery.remove(&d.docBase) // the revert's, late
+	if got := recoveryCopy(t, d); got != "v2" || d.backedUpAt() == 0 {
+		t.Errorf("the recovery copy has %q", got)
+	}
 }
 
 // Not saving is of the changes there were.

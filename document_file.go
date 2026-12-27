@@ -61,10 +61,20 @@ const (
 // anything: a document whose file another app changed is not written
 // (ErrDocumentChanged), but marked in conflict.
 func (b *docBase) write(target string, op writeOp) (bool, error) {
-	wrote, moved, err := b.writeHoldingIO(target, op)
+	wrote, moved, settle, err := b.writeHoldingIO(target, op)
+	for err == errLateWrite {
+		wrote, moved, settle, err = b.writeHoldingIO(target, op)
+	}
 	if !wrote || err != nil {
 		return false, err
 	}
+	// Equal is the app's and may read the document, or wait for the main
+	// thread, so it runs with no lock held — the same rule ImageCache.ask
+	// follows (0487c37b).
+	if settle != nil {
+		settle()
+	}
+	b.kind.recovery.remove(b)
 	// addRecent waits for the main thread, which may wait for io.
 	if moved {
 		addRecent(target)
@@ -75,22 +85,26 @@ func (b *docBase) write(target string, op writeOp) (bool, error) {
 }
 
 // writeHoldingIO is the part of write that takes and holds io; moved tells
-// that the document became the file at target.
-func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, err error) {
+// that the document became the file at target, and settle, unless nil, is
+// markSaved's.
+func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, settle func() bool, err error) {
 	snap := b.ops.capture()
 	b.io.Lock()
 	defer b.io.Unlock()
 	b.mu.Lock()
 	if b.closed && op == writeAutosave {
 		b.mu.Unlock()
-		return false, false, nil
+		return false, false, nil, nil
+	}
+	if snap.at < b.savedAt {
+		// Another write, or a reload, came first with newer content.
+		b.mu.Unlock()
+		if op == writeSaveAs {
+			return false, false, nil, errLateWrite // the new file gets it too
+		}
+		return false, false, nil, nil
 	}
 	if op != writeSaveAs {
-		if snap.at < b.savedAt {
-			// Another write, or a reload, came first with newer content.
-			b.mu.Unlock()
-			return false, false, nil
-		}
 		target = b.path // where a rename since moved it
 	}
 	known, deleted := b.stamp, b.deleted
@@ -118,7 +132,7 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 		return ErrDocumentChanged
 	}
 	if err := unchanged(); err != nil {
-		return false, false, err
+		return false, false, nil, err
 	}
 	stamp, err := writeFileSafely(target, snap.write, unchanged, func() error { return b.keepLocked(snap) })
 	if err != nil {
@@ -127,10 +141,10 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 			b.stamp = stamp // what the document knows, put back
 			b.mu.Unlock()
 		}
-		return false, false, err
+		return false, false, nil, err
 	}
 	b.mu.Lock()
-	settle := b.ops.markSaved(snap)
+	settle = b.ops.markSaved(snap)
 	b.savedAt = snap.at
 	b.stamp = stamp
 	b.conflict, b.deleted = false, false
@@ -144,90 +158,108 @@ func (b *docBase) writeHoldingIO(target string, op writeOp) (wrote, moved bool, 
 		b.dirtySince = time.Now() // edited while it was written
 	}
 	b.scheduleLocked()
-	drop := !b.edited && b.backedUp != 0
 	b.mu.Unlock()
-	// Equal is the app's and may read the document, so it runs with the
-	// lock down — the same rule ImageCache.ask follows (0487c37b).
-	if settle != nil && settle() {
-		drop = true
-	}
-	if drop {
-		b.kind.recovery.remove(b)
-	}
-	return true, moved, nil
+	return true, moved, settle, nil
 }
 
-// reload reads b's file again and makes it the content.
+// errLateWrite tells that a Save As has older content than was written or
+// read since, and is to take it again.
+var errLateWrite = errors.New("mygo: the document changed before it was written")
+
+// reload reads b's file again and makes it the content, in place of the
+// changes made until now: ErrCanceled tells that the user made others since.
 func (b *docBase) reload() error {
+	b.mu.Lock()
+	at := b.changes
+	b.mu.Unlock()
 	for {
-		b.io.Lock()
-		if done, err := b.reloadLocked(b.Path(), nil); done {
-			return err
+		// The main thread goes on with its events meanwhile, and one that
+		// writes the document waits for io: it must not be held by it.
+		r := offMain(func() docRead {
+			b.io.Lock()
+			return b.readHeld(b.Path())
+		})
+		switch replaced, stale := b.take(r, at, false); {
+		case r.err != nil:
+			return r.err
+		case stale:
+		case !replaced:
+			return ErrCanceled
+		default:
+			return nil
 		}
 	}
 }
 
-// reloadLocked is reload with io held, which it releases. With at, the
-// content is the user's when it changed since that change: the document
-// is in conflict instead. It reports false when the document's file was
-// written or moved meanwhile, and what was read is of no use.
+// docRead is what a document's file has.
+type docRead struct {
+	path     string
+	content  any
+	stamp    fileStamp
+	readOnly bool
+	// known is the stamp the document had before.
+	known fileStamp
+	err   error
+}
+
+// readHeld reads the file at path with io held, which it releases.
+func (b *docBase) readHeld(path string) docRead {
+	defer b.io.Unlock()
+	r := docRead{path: path}
+	b.mu.Lock()
+	r.known = b.stamp
+	b.mu.Unlock()
+	if r.content, r.stamp, r.err = b.kind.readFile(path); r.err == nil {
+		r.readOnly = !fileWritable(path)
+	}
+	return r
+}
+
+// take makes r the content, unless the content changed since at: then it
+// stays, in conflict if the file was changed by another app. stale tells
+// that the document's file was written or moved meanwhile, and r is of no
+// use.
 //
 // The main thread, where the user edits the document, replaces the content
 // and tells the views in one go: an edit comes before, and is kept, or
 // after, to what the file has.
-func (b *docBase) reloadLocked(path string, at *uint64) (done bool, err error) {
-	b.mu.Lock()
-	known := b.stamp
-	b.mu.Unlock()
-	v, stamp, err := b.kind.readFile(path)
-	b.io.Unlock()
-	if err != nil {
-		return true, err
+func (b *docBase) take(r docRead, at uint64, conflict bool) (replaced, stale bool) {
+	if r.err != nil {
+		return false, false
 	}
-	readOnly := !fileWritable(path)
-	ran, kept, backedUp := false, false, false
-	onMain(func() {
-		ran = true
+	onMain(func() { // dropped once the app has quit
 		// A write may wait for the main thread, so this doesn't wait for it.
-		if !b.io.TryLock() {
+		if stale = !b.io.TryLock(); stale {
 			return
 		}
 		b.mu.Lock()
 		switch {
-		case b.path != path || b.stamp != known:
-			b.mu.Unlock()
-			b.io.Unlock()
-			return
-		case at != nil && b.changes != *at:
-			kept = true
-			b.conflict, b.deleted = true, false
-		default:
-			b.ops.replace(v)
-			b.stamp = stamp
+		case b.path != r.path || b.stamp != r.known:
+			stale = true
+		case b.changes == at:
+			replaced = true
+			b.ops.replace(r.content)
+			b.stamp = r.stamp
 			b.conflict, b.deleted = false, false
-			b.readOnly = readOnly
+			b.readOnly = r.readOnly
 			b.dirtySince = time.Time{}
 			b.scheduleLocked()
-			backedUp = b.backedUp != 0
+		case conflict:
+			b.conflict, b.deleted = true, false
 		}
 		b.mu.Unlock()
 		b.io.Unlock()
-		done = true
-		if !kept {
+		if replaced {
 			fire(&b.onReload)
 		}
 	})
-	if !ran {
-		return true, nil // the app has quit
-	}
-	if !done {
-		return false, nil
-	}
-	if backedUp {
+	if replaced {
 		b.kind.recovery.remove(b)
 	}
-	b.notify()
-	return true, nil
+	if !stale {
+		b.notify()
+	}
+	return replaced, stale
 }
 
 // writeFileSafely writes a file as NSDocument and GIO do: into a new file
