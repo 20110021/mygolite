@@ -5,8 +5,11 @@ package mygo
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -218,9 +221,26 @@ func TestDocumentQuitWithoutRecovery(t *testing.T) {
 	}
 }
 
-// linked returns a file with another hard link, which is written in place.
+// linked returns a file that is written in place: one with another hard
+// link, or on Windows, which replaces such files, one in a directory that
+// takes no new files.
 func linked(t *testing.T, content string) string {
 	path := writeTemp(t, "a.txt", content)
+	if runtime.GOOS == "windows" {
+		// *S-1-1-0 is everyone, and WD the right to create files.
+		dir := filepath.Dir(path)
+		if out, err := exec.Command("icacls", dir, "/deny", "*S-1-1-0:(WD)").CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		t.Cleanup(func() { exec.Command("icacls", dir, "/remove:d", "*S-1-1-0").Run() })
+		if f, err := createSibling(path); !errors.Is(err, fs.ErrPermission) {
+			if err == nil {
+				f.Close()
+			}
+			t.Fatalf("the directory takes new files: %v", err)
+		}
+		return path
+	}
 	if err := os.Link(path, filepath.Join(filepath.Dir(path), "b.txt")); err != nil {
 		t.Skip(err)
 	}
