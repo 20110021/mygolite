@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -290,5 +291,87 @@ func TestDocumentChangedWhileWriting(t *testing.T) {
 	}
 	if got := readString(t, path); got != "theirs, meanwhile" {
 		t.Errorf("the file has %q", got)
+	}
+}
+
+// recoveryCopy returns what the recovery copy of d has.
+func recoveryCopy(t *testing.T, d *Document[string]) string {
+	t.Helper()
+	return readString(t, filepath.Join(d.kind.recovery.dir, d.id))
+}
+
+// Not saving is of the changes there were.
+func TestDocumentEditAfterDiscard(t *testing.T) {
+	ds := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff})
+	d := ds.New()
+	d.Set("one")
+	d.discard()
+	if d.unsaved() || d.unkept() {
+		t.Error("discarded, and still to save")
+	}
+	d.Set("one and more")
+	if !d.unsaved() || !d.unkept() {
+		t.Error("edited since, and not to save")
+	}
+	onMain(d.Window().destroy)
+	docWork.Wait()
+	if got := recoveryCopy(t, d); got != "one and more" {
+		t.Errorf("the recovery copy has %q", got)
+	}
+}
+
+// What is edited once the documents are taken care of, before the quit
+// starts again, is taken care of too.
+func TestDocumentEditBeforeQuittingAgain(t *testing.T) {
+	quits := quitCounts(t)
+	ds := testDocs(t, DocumentsOptions[string]{AutosaveDelay: time.Hour})
+	path := writeTemp(t, "a.txt", "one")
+	d, _ := ds.Open(path)
+	d.Set("two")
+	onMain(func() {
+		docQuit.resolved = true
+		e := &QuitEvent{}
+		documentsBeforeQuit(e)
+		if !e.DefaultPrevented() {
+			t.Error("quit at once")
+		}
+	})
+	wait.For(t, "the quit", quits)
+	if got := readString(t, path); got != "two" {
+		t.Errorf("the file has %q", got)
+	}
+
+	// The OS ends the session right then.
+	d.Set("three")
+	onMain(func() {
+		docQuit.resolved = true
+		documentsBeforeQuit(&QuitEvent{SessionEnding: true})
+		docQuit.resolved = false
+	})
+	if got := readString(t, path); got != "three" {
+		t.Errorf("the file has %q", got)
+	}
+}
+
+// Documents to ask about are all asked about, in their order, whether they
+// are not saved in place or can't be.
+func TestDocumentQuitAsksInOrder(t *testing.T) {
+	broken := testDocs(t, DocumentsOptions[string]{AutosaveDelay: time.Hour, AskOnQuit: true, Write: func(io.Writer, string) error { return errors.New("broken") }})
+	off := testDocs(t, DocumentsOptions[string]{Autosave: AutosaveOff, AskOnQuit: true, Types: []DocumentType{{Name: "Other", Extensions: []string{"other"}}}})
+	var docs []*docBase
+	for range 4 {
+		a, err := broken.Open(writeTemp(t, "a.txt", "one"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Set("two")
+		b := off.New()
+		b.Set("two")
+		docs = append(docs, &a.docBase, &b.docBase)
+	}
+	for range 20 {
+		if got := documentsToAsk(docs); !slices.Equal(got, docs) {
+			t.Fatalf("asks about %d of %d documents, or in another order", len(got), len(docs))
+		}
 	}
 }

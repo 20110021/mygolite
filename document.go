@@ -462,10 +462,10 @@ type docBase struct {
 	readOnly, conflict, deleted bool
 	window                      *Window
 	closed                      bool
-	// discarded tells that the user chose not to save the changes of the
-	// closing document; watched is the file watched for it.
-	discarded bool
-	watched   string
+	// discardedAt is the change up to which the user chose not to save the
+	// closing document (0: none); watched is the file watched for it.
+	discardedAt uint64
+	watched     string
 	// dirtySince is when the oldest change not autosaved was made.
 	dirtySince time.Time
 	timer      *time.Timer

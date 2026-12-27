@@ -314,14 +314,17 @@ func (b *docBase) windowClosing(e *CloseEvent) {
 func (b *docBase) unsaved() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.edited && !b.discarded
+	return b.unsavedLocked()
 }
+
+// unsavedLocked is unsaved with b.mu held.
+func (b *docBase) unsavedLocked() bool { return b.edited && b.discardedAt != b.changes }
 
 // unkept reports whether b has such changes that its recovery copy hasn't.
 func (b *docBase) unkept() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.edited && !b.discarded && b.backedUp != b.changes
+	return b.unsavedLocked() && b.backedUp != b.changes
 }
 
 // windowClosed closes b with its window. Main thread only.
@@ -330,7 +333,7 @@ func (b *docBase) windowClosed() {
 	w := b.window
 	b.closed = true
 	b.window = nil
-	keep := b.edited && !b.discarded
+	keep := b.unsavedLocked()
 	if b.timer != nil {
 		b.timer.Stop()
 	}
@@ -358,7 +361,7 @@ func (b *docBase) windowClosed() {
 // discard drops the unsaved changes of b, which is closing.
 func (b *docBase) discard() {
 	b.mu.Lock()
-	b.discarded = true
+	b.discardedAt = b.changes
 	b.mu.Unlock()
 	b.kind.recovery.remove(b)
 }
@@ -735,7 +738,10 @@ var quitAgain = func() { App.Quit() }
 func documentsBeforeQuit(e *QuitEvent) {
 	if docQuit.resolved {
 		docQuit.resolved = false
-		return
+		// Unless one was edited since.
+		if !slices.ContainsFunc(allDocuments(), (*docBase).unkept) {
+			return
+		}
 	}
 	if e.DefaultPrevented() && !e.SessionEnding {
 		return
@@ -746,7 +752,7 @@ func documentsBeforeQuit(e *QuitEvent) {
 	}
 	var edited []*docBase
 	for _, b := range allDocuments() {
-		if b.IsEdited() {
+		if b.unsaved() {
 			edited = append(edited, b)
 		}
 	}
@@ -802,9 +808,9 @@ func documentsQuitCanceled() {
 	}
 	for _, b := range allDocuments() {
 		b.mu.Lock()
-		kept := b.discarded && !b.closing
+		kept := b.discardedAt != 0 && !b.closing
 		if kept {
-			b.discarded = false
+			b.discardedAt = 0
 		}
 		b.mu.Unlock()
 		if kept {
@@ -813,35 +819,39 @@ func documentsQuitCanceled() {
 	}
 }
 
-// resolveQuit takes care of the edited documents before quitting, and
-// reports whether the app may quit.
-func resolveQuit(docs []*docBase) bool {
-	var ask []*docBase
-	var mu sync.Mutex
+// documentsToAsk saves the edited documents in place, or keeps them in their
+// recovery copies, and returns those to ask about: where the app asks, and
+// one that could be kept nowhere.
+func documentsToAsk(docs []*docBase) []*docBase {
+	ask := make([]bool, len(docs))
 	var wg sync.WaitGroup
-	for _, b := range docs {
-		b.mu.Lock()
-		autosaves, path := b.autosavesLocked(), b.path
-		b.mu.Unlock()
-		if b.kind.askOnQuit && !autosaves {
-			ask = append(ask, b)
-			continue
-		}
+	for i, b := range docs {
 		wg.Go(func() {
+			b.mu.Lock()
+			autosaves, path := b.autosavesLocked(), b.path
+			b.mu.Unlock()
 			if autosaves {
 				if _, err := b.write(path, writeAutosave); err == nil {
 					return
 				}
 			}
-			// A document that can be kept nowhere is asked about too.
-			if b.kind.askOnQuit || !b.backup() {
-				mu.Lock()
-				ask = append(ask, b)
-				mu.Unlock()
-			}
+			ask[i] = b.kind.askOnQuit || !b.backup()
 		})
 	}
 	wg.Wait()
+	var all []*docBase
+	for i, b := range docs {
+		if ask[i] {
+			all = append(all, b)
+		}
+	}
+	return all
+}
+
+// resolveQuit takes care of the edited documents before quitting, and
+// reports whether the app may quit.
+func resolveQuit(docs []*docBase) bool {
+	ask := documentsToAsk(docs)
 	switch len(ask) {
 	case 0:
 		return true
