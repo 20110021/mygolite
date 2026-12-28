@@ -295,6 +295,8 @@ type turn struct {
 	// strips are the runes that went to another visual line, where they were
 	// (wrap.go).
 	strips []strip
+	// came is the text that came with the lines below, unless none (roll.go).
+	came [2]int
 	// layers are the looks its text had (restyle.go).
 	layers []layer
 	// in is how far from its place the last marker of its lead was, as
@@ -317,6 +319,11 @@ type part struct {
 	look, dress spring
 	new         uint8
 	under       bool
+	// roll says how it comes with the lines below, on a visual line at y, h
+	// high, and from is where it starts (roll.go).
+	roll roll
+	y, h float32
+	from int
 }
 
 // after returns the part d into the turn.
@@ -469,6 +476,7 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 		return ed.typedTurn(old, lv)
 	}
 	ed.cross(tr, old, lv)
+	ed.rolled(tr, old, lv, old.display(pre), old.display(n0-suf), lv.display(pre), lv.display(n1-suf))
 	ed.restyled(tr, old)
 	return tr
 }
@@ -579,7 +587,7 @@ func (ed *editor) fadeDeleted(tr *turn, old, lv *lineView) *turn {
 // visual line, or gone to another line rather than deleted.
 func (ed *editor) newGhost(tr *turn, old, lv *lineView, start, end int, more bool, was part, before []ghost) (ghost, bool) {
 	composed := old.key.compose != "" && lv.key.compose != ""
-	if end-start > maxTyped || !ed.deleted && !composed {
+	if end-start > maxRolled || !ed.deleted && !composed {
 		return ghost{}, false
 	}
 	after := caretBefore
@@ -629,9 +637,13 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 	// Text that marks came around, or went from, stays: from o and d on, n
 	// runes of the line as it was and is.
 	o, d, n := kept(a, b, pre, suf)
+	long := ed.rolls(old, lv, n0-suf-pre-n, n1-suf-pre-n)
+	if long {
+		n = 0
+	}
 	if ed.joined && lv.key.compose == "" {
 		gap = 1 // the text of the line that joined this one
-	} else if n1-suf-pre-n > maxTyped {
+	} else if n1-suf-pre-n > maxTyped && !long {
 		return nil
 	}
 	tr := &turn{from: old}
@@ -656,6 +668,9 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 	}
 	ed.slideParts(tr, old, lv, n0-suf, n1-suf, n1)
 	ed.cross(tr, old, lv)
+	if long {
+		ed.rolled(tr, old, lv, pre, n0-suf, pre, n1-suf)
+	}
 	if ed.restyled(tr, old); len(tr.strips) > 0 || len(tr.layers) > 0 || len(tr.out) > 0 {
 		return tr
 	}
@@ -692,7 +707,7 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 				q.dx = spring{}
 			}
 			if q.gap.x < 0.02 {
-				q.gap = spring{}
+				q.gap, q.roll = spring{}, 0
 			}
 			if q.look.x < 0.02 {
 				q.look, q.under = spring{}, false
@@ -715,9 +730,12 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 		x0, y0, _ := old.t.caretAt(caretBefore(o + d - d0))
 		m := moved{d: d, e: e, o: o + d - d0, x0: x0, y0: y0, x1: x1, y1: y1, was: q}
 		if m.crosses = !ed.sameLine(lv, y0, y1) || x1-x0 > most; m.crosses {
+			if q.roll != 0 {
+				m.was.gap, m.was.roll = spring{x: 1 - q.come(ed.rollEdge(old, old.h, 0))}, 0
+			}
 			tr.parts = append(tr.parts, part{end: e, gap: spring{x: 1}, crossed: true})
 		} else {
-			q.end, q.crossed = e, false
+			q.end, q.crossed, q.y = e, false, y1
 			q.dx.x += x0 - x1
 			ed.restyle(&q, a, b, o+d-d0, d, e, x1-x0)
 			tr.add(q)
@@ -730,7 +748,7 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 
 func (tr *turn) add(p part) {
 	if n := len(tr.parts); n > 0 {
-		if l := &tr.parts[n-1]; !l.crossed && l.gap == p.gap && l.look == p.look && l.dress == p.dress && l.new == p.new && l.under == p.under && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
+		if l := &tr.parts[n-1]; !l.crossed && l.gap == p.gap && l.look == p.look && l.dress == p.dress && l.new == p.new && l.under == p.under && l.roll == p.roll && (p.roll == 0 || l.y == p.y) && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
 			l.end = p.end
 			return
 		}

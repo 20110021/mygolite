@@ -1,6 +1,7 @@
 package livemd
 
 import (
+	"math"
 	"sort"
 	"time"
 	"unicode/utf8"
@@ -30,6 +31,12 @@ type crossed struct {
 	seen spring
 	// alone says that no text goes with them.
 	alone bool
+	// goes, unless 0, is how fast it goes with the lines below, by what power
+	// of seen, and h how high its visual line is; taken says that the edit took
+	// it, and picked that it was selected then (roll.go).
+	goes          uint8
+	h             float32
+	taken, picked bool
 }
 
 func (c crossed) after(d, settle time.Duration) crossed {
@@ -129,7 +136,7 @@ func (ed *editor) cross(tr *turn, old, lv *lineView) {
 				if c = c.after(into, settle); c.seen.x <= 0.02 {
 					continue
 				}
-				if by, ok := ed.shiftOf(lv, c.y, c.to >= 0); ok {
+				if by, ok := ed.shiftOf(lv, c.y, c.to >= 0); ok && !c.taken {
 					c.to += by
 					c.dx.x -= by
 				}
@@ -198,7 +205,8 @@ func (ed *editor) shiftOf(lv *lineView, y float32, end bool) (by float32, ok boo
 }
 
 // drawStrips paints what crossed to other visual lines where it was.
-func (ed *editor) drawStrips(p *ui.Painter, tr *turn, x, y float32) {
+// The lines below show at edge.
+func (ed *editor) drawStrips(p *ui.Painter, tr *turn, x, y, edge float32) {
 	settle, d := ed.motion().Settle, p.Now().Sub(tr.since)
 	for _, s := range tr.strips {
 		at := make([]crossed, len(s.at))
@@ -213,11 +221,24 @@ func (ed *editor) drawStrips(p *ui.Painter, tr *turn, x, y float32) {
 			if k == len(at) || i < at[k].start {
 				return nil, 0
 			}
-			a := clamp01(at[k].seen.x)
-			if at[k].alone {
+			c := &at[k]
+			a := clamp01(c.seen.x)
+			switch {
+			case c.goes > 0:
+				a = float32(math.Pow(float64(a), float64(c.goes))) * roomFor(c.y, c.h, edge)
+			case c.alone:
 				a *= a // gone before what takes their place is there
 			}
-			return &at[k], a
+			return c, a
+		}
+		for _, c := range at {
+			if !c.picked {
+				continue
+			}
+			a := clamp01(c.seen.x) * roomFor(c.y, c.h, edge)
+			for _, b := range s.l.Selection(c.start-s.r0, c.end-s.r0) {
+				p.Fill(ui.Rect{X: x + s.lx + b.X, Y: y + s.ly + b.Y, W: b.W, H: b.H}, ed.look.Selection.Alpha(a), 0)
+			}
 		}
 		p.TextMoved(s.l, x+s.lx, y+s.ly, func(r int) (float32, style.Color) {
 			c, a := piece(s.r0 + r)

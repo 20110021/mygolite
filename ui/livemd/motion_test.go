@@ -184,10 +184,10 @@ func TestDeletedFades(t *testing.T) {
 	if g := ghosts(); len(g) != 1 || g[0].start != 5 || g[0].edge.x <= 0 {
 		t.Errorf("Delete: %+v", g)
 	}
-	// A long selection goes at once.
-	long := strings.Repeat("字", maxTyped+8)
+	// A selection of many runes goes at once.
+	long := strings.Repeat("字", maxRolled+8)
 	tt, ed := newTester(t, long+"\n")
-	ed.setSel(0, maxTyped+1, 0)
+	ed.setSel(0, maxRolled+1, 0)
 	settle(tt)
 	tt.Key(0, ui.KeyBackspace)
 	if tr := ed.rows[ed.ids[0]].turn; tr != nil && tr.ghosts != nil {

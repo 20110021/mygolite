@@ -544,9 +544,12 @@ func (ed *editor) sync() {
 	d := ed.doc
 	edited := d.version != ed.version
 	if edited {
-		defer ed.makeWay(ed.mostWay())()
-		old := ed.text
+		old, most := ed.text, ed.mostWay()
 		c, ok := d.since(ed.version)
+		if ok && rolledChange(old, d.text, c) {
+			most = max(most, rolledLines*ed.look.rowHeight()+1)
+		}
+		defer ed.makeWay(most)()
 		if d.reloaded > ed.version && ed.width > 0 {
 			// The file is another now: the view stays with its text.
 			if top, above, shown := ed.top(); shown {

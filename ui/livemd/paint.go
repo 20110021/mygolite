@@ -36,6 +36,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	// How far the line is on its way from its last layout, if it is.
 	tr, togo := lv.turn, float32(0)
 	var parts []part
+	edge := float32(0) // where the lines below show
 	if tr != nil {
 		if tr.since.IsZero() {
 			tr.since = p.Now().Add(-motionStep)
@@ -45,8 +46,12 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		if togo = (spring{x: 1}).after(d, settle).x; d > 2*settle || p.ReduceMotion() {
 			tr, lv.turn = nil, nil
 		} else {
+			edge = ed.rollEdge(lv, tr.from.h, togo)
 			for _, q := range tr.parts {
-				parts = append(parts, q.after(d, settle))
+				if q = q.after(d, settle); q.roll != 0 {
+					q.gap.x = 1 - q.come(edge)
+				}
+				parts = append(parts, q)
 			}
 			p.AnimationFrame()
 		}
@@ -175,7 +180,12 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 					s.W += partAt(parts, k.selB-1).dx.x
 				}
 			}
-			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y, W: max(s.W, 0), H: s.H}, sel, 0)
+			c := sel
+			if tr != nil && tr.came[0] < tr.came[1] && k.selA >= tr.came[0] && k.selB <= tr.came[1] {
+				in := part{gap: spring{x: togo}, roll: rolls, y: s.Y, h: s.H}
+				c = c.Alpha(in.come(edge))
+			}
+			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y, W: max(s.W, 0), H: s.H}, c, 0)
 		}
 		if k.nl && laid(lv.t, lv.displayLen()-1) {
 			// The newline selected, as a space after the line.
@@ -206,7 +216,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if grow != nil {
 		ed.drawGrown(p, grow, x, y, colorAt)
 	} else if tr != nil && tr.was == 0 {
-		ed.drawStrips(p, tr, x, y)
+		ed.drawStrips(p, tr, x, y, edge)
 		ed.drawGhosts(p, tr, x, y)
 		ed.drawTurn(p, lv, tr, parts, togo, x, y, colorAt)
 	} else {
@@ -249,6 +259,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		}
 		if moving {
 			p.AnimationFrame()
+		}
+		if tr != nil && tr.came[0] < tr.came[1] {
+			c = c.Alpha(roomFor(cy-lv.above, h, edge)) // with the text it is in
 		}
 		// A wide one is centered on the line between the letters.
 		w, radius := lk.caretShape()
