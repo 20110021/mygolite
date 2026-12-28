@@ -94,13 +94,22 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	start := 0
 	for _, rn := range lv.runs {
 		if rn.bg.IsSet() {
-			dx := float32(0)
-			if tr != nil {
-				dx = partAt(parts, start).dx.x
-			}
-			for _, s := range selection(start, rn.end) {
-				h := min(s.H, lk.size*1.45)
-				p.Fill(ui.Rect{X: x + s.X - 1 + dx, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, rn.bg, rn.radius)
+			for from := start; from < rn.end; {
+				// With the text over it, which goes by visual lines.
+				end, dx, c := rn.end, float32(0), rn.bg
+				if tr != nil && len(parts) > 0 {
+					q := partAt(parts, from)
+					if dx = q.dx.x; q.crossed {
+						end, c = min(end, q.end), c.Alpha(clamp01(1-q.gap.x))
+					} else if k := slices.IndexFunc(parts, func(q part) bool { return q.end > from && q.crossed }); k > 0 {
+						end = parts[k-1].end
+					}
+				}
+				for _, s := range selection(from, end) {
+					h := min(s.H, lk.size*1.45)
+					p.Fill(ui.Rect{X: x + s.X - 1 + dx, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, c, rn.radius)
+				}
+				from = end
 			}
 		}
 		start = rn.end
@@ -163,6 +172,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if grow != nil {
 		ed.drawGrown(p, grow, x, y, colorAt)
 	} else if tr != nil && tr.was == 0 {
+		ed.drawStrips(p, tr, x, y)
 		ed.drawGhosts(p, tr, x, y)
 		ed.drawTurn(p, lv, tr, parts, togo, x, y, colorAt)
 	} else {

@@ -147,6 +147,7 @@ type editor struct {
 	roomy     bool
 	tail      ui.Element // the row below the last line's
 	slide     slide
+	moves     []moved // of the turn being made (wrap.go)
 	glideLoop *ui.FrameLoop
 	cover     cover
 	pics      pictures

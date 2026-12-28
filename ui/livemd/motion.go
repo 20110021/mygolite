@@ -286,6 +286,9 @@ type turn struct {
 	box, tick spring
 	// ghosts are the runes deleted that still show, the last deleted last.
 	ghosts []ghost
+	// strips are the runes that went to another visual line, where they were
+	// (wrap.go).
+	strips []strip
 	// in is how far from its place the last marker of its lead was, as
 	// the text beside it.
 	in spring
@@ -298,6 +301,7 @@ type turn struct {
 type part struct {
 	end     int
 	dx, gap spring
+	crossed bool // from another visual line, or from far on theirs
 }
 
 // after returns the part d into the turn.
@@ -368,6 +372,7 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 		pre, suf = common(old.info.text, lv.info.text)
 	}
 	tr := &turn{from: old}
+	ed.moves = ed.moves[:0]
 	marks := false
 	// was returns where rune i of the line was, or -1.
 	was := func(i int) int {
@@ -423,6 +428,7 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 	if !marks {
 		return ed.typedTurn(old, lv)
 	}
+	ed.cross(tr, old, lv)
 	return tr
 }
 
@@ -585,11 +591,15 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 		return nil
 	}
 	tr := &turn{from: old}
+	ed.moves = ed.moves[:0]
 	ed.slideParts(tr, old, lv, 0, 0, pre)
 	if n1-suf > pre {
 		tr.add(part{end: n1 - suf, gap: spring{x: gap}})
 	}
 	ed.slideParts(tr, old, lv, n0-suf, n1-suf, n1)
+	if ed.cross(tr, old, lv); len(tr.strips) > 0 {
+		return tr
+	}
 	for _, p := range tr.parts {
 		if p.dx != (spring{}) || p.gap != (spring{}) {
 			return tr
@@ -599,8 +609,10 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 }
 
 // slideParts adds display runes d0 to d1 of lv, which old has from o, a
-// visual line at a time: those on the line they were on slide.
+// visual line at a time: those on the line they were on slide, and the others
+// are for cross to complete.
 func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
+	most := ed.maxPush(lv)
 	for d := d0; d < d1; {
 		_, end, _, _ := lv.t.line(caretBefore(d))
 		_, end0, _, _ := old.t.line(caretBefore(o + d - d0))
@@ -626,18 +638,23 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 		}
 		x1, y1, _ := lv.t.caretAt(caretBefore(d))
 		x0, y0, _ := old.t.caretAt(caretBefore(o + d - d0))
-		q.end = e
-		if q.dx.x += x0 - x1; y0 != y1 {
-			q.dx = spring{}
+		m := moved{d: d, e: e, o: o + d - d0, x0: x0, y0: y0, x1: x1, y1: y1, was: q}
+		if m.crosses = !ed.sameLine(lv, y0, y1) || x1-x0 > most; m.crosses {
+			tr.parts = append(tr.parts, part{end: e, gap: spring{x: 1}, crossed: true})
+		} else {
+			q.end, q.crossed = e, false
+			q.dx.x += x0 - x1
+			tr.add(q)
 		}
-		tr.add(q)
+		m.part = len(tr.parts) - 1
+		ed.moves = append(ed.moves, m)
 		d = e
 	}
 }
 
 func (tr *turn) add(p part) {
 	if n := len(tr.parts); n > 0 {
-		if l := &tr.parts[n-1]; l.gap == p.gap && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
+		if l := &tr.parts[n-1]; !l.crossed && l.gap == p.gap && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
 			l.end = p.end
 			return
 		}
