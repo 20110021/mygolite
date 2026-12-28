@@ -206,6 +206,39 @@ func TestCaretLeavesItsLine(t *testing.T) {
 	}
 }
 
+// Composing takes the caret to another visual line as typing does, wherever the
+// caret came from: it fades where it was, and is not swept over the line.
+func TestComposingCaretWraps(t *testing.T) {
+	long := strings.Repeat("字", 200)
+	_, ed := newWriter(t, long, 0)
+	_, n, _, _ := ed.rows[ed.ids[0]].t.line(caretBefore(0))
+	at := n - 2 // near the end of a visual line
+	for _, after := range []string{"", long} {
+		for _, moved := range []bool{false, true} {
+			tt, ed := newWriter(t, strings.Repeat("字", at)+after, at)
+			if !moved {
+				tt.Type("字")
+				tt.Key(0, ui.KeyBackspace)
+			}
+			settle(tt)
+			last := ed.slide.cy
+			for k, s := range []string{"z", "zhuangchuang", "z", ""} {
+				ed.restartBlink()
+				tt.Compose(s, len(s))
+				wraps := k == 1 || k == 2
+				if gone := abs32(ed.slide.cy-last) >= 1; gone != wraps {
+					t.Fatalf("%q: the caret went to another line: %v, want %v", s, gone, wraps)
+				}
+				if wraps != (len(ed.left) == 1) || wraps && (ed.slide.x != (spring{}) || ed.slide.y != (spring{})) {
+					t.Errorf("moved there %v, %q: the caret is %v, %v from its place, and fades at %+v", moved, s, ed.slide.x, ed.slide.y, ed.left)
+				}
+				last = ed.slide.cy
+				settle(tt)
+			}
+		}
+	}
+}
+
 // Text that a line break takes to another line fades in there.
 func TestBrokenTextFades(t *testing.T) {
 	tt, ed := newWriter(t, strings.Repeat(sea+"\n", 10), seaLen+10)

@@ -264,7 +264,9 @@ func (ed *editor) SetMarkedText(r *ui.TextInputRange, s string, selected ui.Text
 	selected.End = ui.UTF16Len(s[:ui.UTF16ByteOffset(s, max(0, min(selected.End, n)))])
 	defer ed.makeWay(ed.mostWay())()
 	ed.setCompose(s, utf8.RuneCountInString(s[:ui.UTF16ByteOffset(s, selected.End)]))
-	ed.restartBlink() // as typing does
+	// As typing does.
+	ed.restartBlink()
+	ed.slide.typed = true
 	ed.composeSelected = selected
 	ed.reveal, ed.roomy = true, true
 	ed.refresh()
