@@ -82,6 +82,9 @@ type lineView struct {
 	gridH float32
 	open  spring
 	shown paintKey
+	// asks is how it was last asked to show, if it was since (refresh).
+	asks  paintKey
+	asked bool
 	// turn is its way here from the layout before, or nil at rest.
 	turn *turn
 }

@@ -26,7 +26,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	ed.stats.painted++
 	ed.still = p.ReduceMotion()
 	k := ed.paintKeyOf(i, lv)
-	lv.shown = k
+	lv.shown, lv.asked = k, false
 	lk := &ed.look
 	x, y := r.X+lv.left, r.Y+lv.above
 	if ed.gap >= 0 {

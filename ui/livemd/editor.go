@@ -657,7 +657,10 @@ func (ed *editor) refresh() {
 			lv.el.Relayout()
 			continue
 		}
-		if ed.paintKeyOf(i, lv) != lv.shown {
+		// Once for each look: a row out of view is not painted till it is in
+		// it, and would have every frame ask for the next.
+		if k := ed.paintKeyOf(i, lv); k != lv.shown && (!lv.asked || k != lv.asks) {
+			lv.asked, lv.asks = true, k
 			lv.el.Repaint()
 		}
 	}
