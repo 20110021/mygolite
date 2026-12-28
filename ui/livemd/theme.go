@@ -134,12 +134,15 @@ type run struct {
 	radius    float32
 	// strike and under say a line goes through it, or under it (lines.go).
 	strike, under bool
+	// look is how it reads, and mark says it is a mark (restyle.go).
+	look looks
+	mark bool
 }
 
 // run returns how text of a line of a heading of level, or 0, that reads as
 // l paints, and its font beside the line's.
 func (lk *look) run(l looks, level int, mark bool) (run, text.Span) {
-	var r run
+	r := run{look: l, mark: mark}
 	var sp text.Span
 	base := lk.lineStyle(level)
 	r.color = lk.Text

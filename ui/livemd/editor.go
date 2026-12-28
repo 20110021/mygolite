@@ -154,7 +154,8 @@ type editor struct {
 	wayUntil, wayAt time.Time
 	wayKnown, wayIs bool
 	slide           slide
-	moves           []moved // of the turn being made (wrap.go)
+	restyles        []restyled // of the turn being made (restyle.go)
+	moves           []moved    // of the turn being made (wrap.go)
 	glideLoop       *ui.FrameLoop
 	cover           cover
 	pics            pictures

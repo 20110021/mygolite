@@ -2,6 +2,7 @@ package livemd
 
 import (
 	"math"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -294,6 +295,8 @@ type turn struct {
 	// strips are the runes that went to another visual line, where they were
 	// (wrap.go).
 	strips []strip
+	// layers are the looks its text had (restyle.go).
+	layers []layer
 	// in is how far from its place the last marker of its lead was, as
 	// the text beside it.
 	in spring
@@ -307,11 +310,24 @@ type part struct {
 	end     int
 	dx, gap spring
 	crossed bool // from another visual line, or from far on theirs
+	// look is how much of their color the letters lack as those they were
+	// fade, and dress what the new they have besides, dressStrike and such,
+	// lacks of its (restyle.go).
+	// Those under the ones they were have it from the start, nearly (under).
+	look, dress spring
+	new         uint8
+	under       bool
 }
 
 // after returns the part d into the turn.
 func (p part) after(d, settle time.Duration) part {
 	p.dx, p.gap = p.dx.after(d, settle), p.gap.after(d, settle)
+	if p.look != (spring{}) {
+		p.look = p.look.after(d, settle)
+	}
+	if p.new != 0 {
+		p.dress = p.dress.after(d, settle)
+	}
 	return p
 }
 
@@ -396,7 +412,7 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 		pre, suf = common(old.info.text, lv.info.text)
 	}
 	tr := &turn{from: old}
-	ed.moves = ed.moves[:0]
+	ed.moves, ed.restyles = ed.moves[:0], ed.restyles[:0]
 	marks := false
 	// was returns where rune i of the line was, or -1.
 	was := func(i int) int {
@@ -453,6 +469,7 @@ func (ed *editor) textTurn(old, lv *lineView) *turn {
 		return ed.typedTurn(old, lv)
 	}
 	ed.cross(tr, old, lv)
+	ed.restyled(tr, old)
 	return tr
 }
 
@@ -609,23 +626,41 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 	n0, n1 := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
 	pre, suf := common(a, b)
 	gap := float32(typedGap)
+	// Text that marks came around, or went from, stays: from o and d on, n
+	// runes of the line as it was and is.
+	o, d, n := kept(a, b, pre, suf)
 	if ed.joined && lv.key.compose == "" {
 		gap = 1 // the text of the line that joined this one
-	} else if n1-suf-pre > maxTyped {
+	} else if n1-suf-pre-n > maxTyped {
 		return nil
 	}
 	tr := &turn{from: old}
-	ed.moves = ed.moves[:0]
+	ed.moves, ed.restyles = ed.moves[:0], ed.restyles[:0]
+	come := func(from, to int) {
+		if to > from {
+			tr.add(part{end: to, gap: spring{x: gap}})
+		}
+	}
 	ed.slideParts(tr, old, lv, 0, 0, pre)
-	if n1-suf > pre {
-		tr.add(part{end: n1 - suf, gap: spring{x: gap}})
+	if n > 0 {
+		come(pre, d)
+		ed.slideParts(tr, old, lv, o, d, d+n)
+		come(d+n, n1-suf)
+		for _, out := range [][2]int{{pre, o}, {o + n, n0 - suf}} {
+			if out[1] > out[0] {
+				tr.out = append(tr.out, out)
+			}
+		}
+	} else {
+		come(pre, n1-suf)
 	}
 	ed.slideParts(tr, old, lv, n0-suf, n1-suf, n1)
-	if ed.cross(tr, old, lv); len(tr.strips) > 0 {
+	ed.cross(tr, old, lv)
+	if ed.restyled(tr, old); len(tr.strips) > 0 || len(tr.layers) > 0 || len(tr.out) > 0 {
 		return tr
 	}
 	for _, p := range tr.parts {
-		if p.dx != (spring{}) || p.gap != (spring{}) {
+		if p.dx != (spring{}) || p.gap != (spring{}) || p.look != (spring{}) || p.new != 0 {
 			return tr
 		}
 	}
@@ -636,7 +671,7 @@ func (ed *editor) typedTurn(old, lv *lineView) *turn {
 // visual line at a time: those on the line they were on slide, and the others
 // are for cross to complete.
 func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
-	most := ed.maxPush(lv)
+	most, r0, r1 := ed.maxPush(lv), 0, 0
 	for d := d0; d < d1; {
 		_, end, _, _ := lv.t.line(caretBefore(d))
 		_, end0, _, _ := old.t.line(caretBefore(o + d - d0))
@@ -659,6 +694,22 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 			if q.gap.x < 0.02 {
 				q.gap = spring{}
 			}
+			if q.look.x < 0.02 {
+				q.look, q.under = spring{}, false
+			}
+			if q.dress.x < 0.02 {
+				q.dress, q.new = spring{}, 0
+			}
+		}
+		// Of one run each, or a letter where those have another width.
+		r0 = seek(r0, len(old.runs), o+d-d0, func(k int) int { return old.runs[k].end })
+		r1 = seek(r1, len(lv.runs), d, func(k int) int { return lv.runs[k].end })
+		var a, b *run
+		if r0 < len(old.runs) && r1 < len(lv.runs) {
+			a, b = &old.runs[r0], &lv.runs[r1]
+			if e = min(e, a.end-o+d0, b.end); a.face() != b.face() && min(a.end-o+d0, b.end)-d <= maxGrown {
+				e = d + 1
+			}
 		}
 		x1, y1, _ := lv.t.caretAt(caretBefore(d))
 		x0, y0, _ := old.t.caretAt(caretBefore(o + d - d0))
@@ -668,6 +719,7 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 		} else {
 			q.end, q.crossed = e, false
 			q.dx.x += x0 - x1
+			ed.restyle(&q, a, b, o+d-d0, d, e, x1-x0)
 			tr.add(q)
 		}
 		m.part = len(tr.parts) - 1
@@ -678,7 +730,7 @@ func (ed *editor) slideParts(tr *turn, old, lv *lineView, o, d0, d1 int) {
 
 func (tr *turn) add(p part) {
 	if n := len(tr.parts); n > 0 {
-		if l := &tr.parts[n-1]; !l.crossed && l.gap == p.gap && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
+		if l := &tr.parts[n-1]; !l.crossed && l.gap == p.gap && l.look == p.look && l.dress == p.dress && l.new == p.new && l.under == p.under && l.dx.v == p.dx.v && abs32(l.dx.x-p.dx.x) < 0.01 {
 			l.end = p.end
 			return
 		}
@@ -709,6 +761,26 @@ func (lv *lineView) hides(i int) bool {
 }
 
 // common returns how many runes a and b start with alike, and then end
+// kept returns the runes of a, from o on, that are in b as well, from d on, of
+// what differs between their first pre runes and their last suf: all of it
+// that one of them has.
+func kept(a, b string, pre, suf int) (o, d, n int) {
+	mid := func(s string) string {
+		return s[runeOffset(s, pre):runeOffset(s, utf8.RuneCountInString(s)-suf)]
+	}
+	was, is := mid(a), mid(b)
+	if was == "" || is == "" {
+		return 0, 0, 0
+	}
+	if i := strings.Index(is, was); i >= 0 {
+		return pre, pre + utf8.RuneCountInString(is[:i]), utf8.RuneCountInString(was)
+	}
+	if i := strings.Index(was, is); i >= 0 {
+		return pre + utf8.RuneCountInString(was[:i]), pre, utf8.RuneCountInString(is)
+	}
+	return 0, 0, 0
+}
+
 // with.
 func common(a, b string) (pre, suf int) {
 	for a != "" && b != "" {

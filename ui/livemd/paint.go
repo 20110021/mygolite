@@ -100,6 +100,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		ed.drawRule(p, lv, x+in, y, x+ed.column(r.W), rule*come*open)
 	}
 	// What is behind code.
+	if tr != nil && tr.was == 0 {
+		ed.drawBacks(p, tr, parts, x, y)
+	}
 	start := 0
 	for _, rn := range lv.runs {
 		if rn.bg.IsSet() {
@@ -108,18 +111,26 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 			}
 			for from := start; from < rn.end; {
 				// With the text over it, which goes by visual lines.
-				end, dx, c := rn.end, float32(0), rn.bg
+				end, dx, wider, a := rn.end, float32(0), float32(0), float32(1)
 				if tr != nil && len(parts) > 0 {
 					q := partAt(parts, from)
 					if dx = q.dx.x; q.crossed {
-						end, c = min(end, q.end), c.Alpha(clamp01(1-q.gap.x))
+						end, a = min(end, q.end), clamp01(1-q.gap.x)
 					} else if k := slices.IndexFunc(parts, func(q part) bool { return q.end > from && q.crossed }); k > 0 {
-						end = parts[k-1].end
+						end = min(end, parts[k-1].end)
+					}
+					if !q.crossed {
+						a = 1 - q.lacks(dressBack)
+						wider = partAt(parts, end-1).dx.x - dx
 					}
 				}
-				for _, s := range selection(from, end) {
-					h := min(s.H, lk.size*1.45)
-					p.Fill(ui.Rect{X: x + s.X - 1 + dx, Y: y + s.Y + (s.H-h)/2, W: s.W + 2, H: h}, c, rn.radius)
+				boxes := selection(from, end)
+				for i, s := range boxes {
+					w := s.W
+					if i == len(boxes)-1 {
+						w += wider
+					}
+					ed.drawBack(p, &rn, x+s.X+dx, y+s.Y, w, s.H, a)
 				}
 				from = end
 			}
@@ -152,8 +163,19 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		if k.dim {
 			sel = style.Palette.Text.Alpha(0.12)
 		}
-		for _, s := range selection(k.selA, k.selB) {
-			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y, W: s.W, H: s.H}, sel, 0)
+		boxes := selection(k.selA, k.selB)
+		for i, s := range boxes {
+			// With the text on its way at both ends.
+			if len(parts) > 0 && k.selA < k.selB {
+				if i == 0 {
+					dx := partAt(parts, k.selA).dx.x
+					s.X, s.W = s.X+dx, s.W-dx
+				}
+				if i == len(boxes)-1 {
+					s.W += partAt(parts, k.selB-1).dx.x
+				}
+			}
+			p.Fill(ui.Rect{X: x + s.X, Y: y + s.Y, W: max(s.W, 0), H: s.H}, sel, 0)
 		}
 		if k.nl && laid(lv.t, lv.displayLen()-1) {
 			// The newline selected, as a space after the line.
@@ -276,6 +298,8 @@ func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, 
 			})
 		})
 	}
+	ed.drawLayers(p, tr, parts, x, y, true)
+	defer ed.drawLayers(p, tr, parts, x, y, false)
 	// The part and the run of the last rune painted, mostly the next's.
 	k, r := 0, 0
 	lv.t.each(func(l *text.Layout, lx, ly float32, r0 int) {
@@ -292,7 +316,7 @@ func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, 
 				rn = &lv.runs[r]
 			}
 			col := colorAt(i, rn)
-			if a := max(0, min(1-at.gap.x, 1)); a < 1 {
+			if a := clamp01(1-at.gap.x) * clamp01(at.letters().x); a < 1 {
 				col = col.Alpha(a)
 			}
 			return at.dx.x, col
@@ -304,10 +328,10 @@ func (ed *editor) drawTurn(p *ui.Painter, lv *lineView, tr *turn, parts []part, 
 				a = max(0, min(1-at.gap.x, 1))
 			}
 			c := colorAt(i, rn)
-			if a < 1 {
+			if a := a * (1 - at.lacks(dressStrike)); a < 1 {
 				c = c.Alpha(a)
 			}
-			return linePiece{at.end, at.dx.x, a, c}
+			return linePiece{at.end, at.dx.x, a * (1 - at.lacks(dressUnder)), c}
 		})
 	})
 }
