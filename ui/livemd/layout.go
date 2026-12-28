@@ -287,7 +287,7 @@ func (ed *editor) layout(lv *lineView, p int, width float32) {
 	}
 	old := *lv
 	old.info = lv.key.info
-	lv.turn, lv.key = nil, k
+	lv.turn, lv.key, ed.wayKnown = nil, k, false
 	lk, info := &ed.look, lv.info
 	lv.left, lv.above = ed.margin(width), 0
 	if info.heading > 0 && !k.first {

@@ -80,8 +80,8 @@ func (lv *lineView) folded() bool {
 }
 
 // drawCode paints the part of a code block's background that is in the row r
-// of one of its lines, seen as much as a.
-func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect, a float32) {
+// of one of its lines, at rest (codeway.go).
+func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect) {
 	gap := ed.look.size * codeGap
 	row := ui.Rect{X: r.X + ed.margin(r.W), Y: r.Y, W: ed.column(r.W), H: r.H}
 	box := row
@@ -97,10 +97,10 @@ func (ed *editor) drawCode(p *ui.Painter, lv *lineView, r ui.Rect, a float32) {
 		box.Y -= 2 * codeRadius
 		box.H += 2 * codeRadius
 	default:
-		p.Fill(box, ed.look.CodeBlock.Alpha(a), 0)
+		p.Fill(box, ed.look.CodeBlock, 0)
 		return
 	}
-	p.Clip(row, 0, func() { p.Fill(box, ed.look.CodeBlock.Alpha(a), codeRadius) })
+	p.Clip(row, 0, func() { p.Fill(box, ed.look.CodeBlock, codeRadius) })
 }
 
 // code returns how line p reads, and what it is to a code block.

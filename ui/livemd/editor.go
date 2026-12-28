@@ -144,13 +144,20 @@ type editor struct {
 	revealSoft bool
 	// roomy says that the caret is to have room around it (room.go): the
 	// user typed, or moved it with the keys.
-	roomy     bool
-	tail      ui.Element // the row below the last line's
-	slide     slide
-	moves     []moved // of the turn being made (wrap.go)
-	glideLoop *ui.FrameLoop
-	cover     cover
-	pics      pictures
+	roomy bool
+	tail  ui.Element // the row below the last line's
+	// freshFrom is the last id before those of the lines that the last edit
+	// made, or that came since lines began to turn to code or to text.
+	// The lines glide until wayUntil at most, and wayIs says whether code does
+	// at wayAt, if wayKnown (codeway.go).
+	freshFrom       uint64
+	wayUntil, wayAt time.Time
+	wayKnown, wayIs bool
+	slide           slide
+	moves           []moved // of the turn being made (wrap.go)
+	glideLoop       *ui.FrameLoop
+	cover           cover
+	pics            pictures
 	// left are the carets that fade where they were, the last last, and
 	// arrived is when the caret came to its line, or zero (flow.go).
 	left    []leftCaret
@@ -293,6 +300,7 @@ func Editor(doc *Document, options ...Options) ui.Element {
 	ed.text, ed.version, ed.selVersion = doc.text, doc.version, doc.selVersion
 	ed.anchor, ed.caret = doc.anchor, doc.caret
 	ed.ids = ed.newIDs(ed.text.ParagraphCount())
+	ed.freshFrom = ed.lastID
 	ed.items = ui.NewSignalFunc(ed.rowIDs(ed.ids), func(a, b []uint64) bool { return false }).OwnedWrite() // synced as the document changes
 	ed.list = ui.List(ed.items, func(id uint64) uint64 { return id }, ed.mount).
 		EstimatedRowHeight(ed.look.rowHeight()).RowStyle(rowStyle).
@@ -552,6 +560,7 @@ func (ed *editor) sync() {
 		ed.joined, ed.broke = false, 0
 		if !ok {
 			ed.setIDs(ed.newIDs(ed.text.ParagraphCount()))
+			ed.freshFrom = ed.lastID
 		} else {
 			ed.moveIDs(old, c)
 		}
@@ -588,6 +597,9 @@ func (ed *editor) setIDs(ids []uint64) {
 
 // moveIDs keeps the ids of the lines c, made to the text old, left.
 func (ed *editor) moveIDs(old source, c change) {
+	if !ed.tinting(ed.c.Now()) {
+		ed.freshFrom = ed.lastID
+	}
 	a := old.paraAt(c.start)
 	oldLines, newLines := old.paraAt(c.oldEnd)-a+1, ed.text.paraAt(c.newEnd)-a+1
 	ed.joined = newLines == 1 && oldLines > 1 && c.newEnd == c.start

@@ -103,6 +103,7 @@ func (ed *editor) makeWay(most float32) func() {
 	ed.list.GlideRows(ui.Animation{Spring: ui.SpringOptions{Duration: period, Precision: 0.1}}, most)
 	at, above, ok := ed.caretSpot()
 	return func() {
+		ed.repaintCode()
 		if ok && !ed.still {
 			ed.leaveCaret(at, above)
 		}

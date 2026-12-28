@@ -32,7 +32,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	if ed.gap >= 0 {
 		defer ed.drawGap(p, i, lv, r)
 	}
-	open := lv.opened()
+	open, out := lv.opened(), float32(0) // out: how far from its place its text is
 	// How far the line is on its way from its last layout, if it is.
 	tr, togo := lv.turn, float32(0)
 	var parts []part
@@ -63,8 +63,17 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		come = 1 - tr.was*togo
 		ed.drawWas(p, i, tr.from, r, tr.was*togo*togo)
 	}
-	if lv.info.code != noCode {
-		ed.drawCode(p, lv, r, come)
+	if ed.roleOf(i, lv) != noCode {
+		if ed.codeOnWay(p.Now()) {
+			ed.drawCodeWhole(p, i, lv, r)
+			var seen float32
+			out, seen = ed.comesWith(i, lv, p.Now())
+			y += out
+			come *= seen
+			p.AnimationFrame()
+		} else if lv.info.code != noCode {
+			ed.drawCode(p, lv, r)
+		}
 	}
 	if lv.key.pic != nil {
 		ed.drawPicture(p, lv, k.pic, r, come)
@@ -94,6 +103,9 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 	start := 0
 	for _, rn := range lv.runs {
 		if rn.bg.IsSet() {
+			if grow != nil && grow.other {
+				rn.bg = rn.bg.Alpha(1 - grow.seen)
+			}
 			for from := start; from < rn.end; {
 				// With the text over it, which goes by visual lines.
 				end, dx, c := rn.end, float32(0), rn.bg
@@ -218,7 +230,7 @@ func (ed *editor) draw(id uint64, p *ui.Painter, r ui.Rect) {
 		}
 		// A wide one is centered on the line between the letters.
 		w, radius := lk.caretShape()
-		p.Caret(ui.Rect{X: r.X + cx + dx - (w-1)/2, Y: r.Y + cy + dy, W: w, H: h}, c, radius, ed.blinkSince, breath)
+		p.Caret(ui.Rect{X: r.X + cx + dx - (w-1)/2, Y: r.Y + cy + dy + out, W: w, H: h}, c, radius, ed.blinkSince, breath)
 	}
 }
 

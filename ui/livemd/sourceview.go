@@ -58,9 +58,6 @@ func (ed *editor) drawWas(p *ui.Painter, i int, lv *lineView, r ui.Rect, a float
 		return
 	}
 	r.H = lv.h
-	if lv.info.code != noCode {
-		ed.drawCode(p, lv, r, a)
-	}
 	if lv.key.pic != nil {
 		ed.drawPicture(p, lv, false, r, a)
 	}

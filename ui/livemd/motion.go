@@ -281,6 +281,11 @@ type turn struct {
 	// rule is how far from there the line is on its way to be a rule, or to
 	// be its source.
 	rule spring
+	// tint is how far from there what is behind the line, as code, is on its
+	// way to show or not, and role what the line was to its block
+	// (codeway.go).
+	tint spring
+	role codeLine
 	// box and tick are how far the last marker of its lead is from being a
 	// check box, or none, and that from being ticked, or not.
 	box, tick spring
@@ -316,9 +321,28 @@ const maxTurn = 4000
 // newTurn returns the way from old, the line as it was laid out, to lv, or
 // nil if no mark came or went, or the two are too unlike.
 func (ed *editor) newTurn(old, lv *lineView) *turn {
+	tr := ed.newTextTurn(old, lv)
+	if old.t == nil || old.key.gen != lv.key.gen || ed.still || ed.motion().HardText {
+		return tr
+	}
+	if tint := ed.goesOn(old, func(t *turn) spring { return t.tint }, old.coded(), lv.coded()); tint != (spring{}) {
+		if tr == nil {
+			tr = &turn{from: old}
+		}
+		tr.tint, tr.role = tint, old.codeRole()
+		ed.setOff()
+	}
+	return tr
+}
+
+// newTextTurn is newTurn without what is behind code.
+func (ed *editor) newTextTurn(old, lv *lineView) *turn {
 	grow := ed.newGrowth(old, lv)
-	if grow == nil && old.t != nil && old.info.raw != lv.info.raw && (old.key.folds || lv.key.folds || !alike(old, lv)) {
-		return ed.newFade(old, lv)
+	if grow == nil && old.t != nil {
+		if old.info.raw != lv.info.raw && (old.key.folds || lv.key.folds || !alike(old, lv)) ||
+			old.coded() != lv.coded() && !ed.motion().HardText {
+			return ed.newFade(old, lv)
+		}
 	}
 	var tr *turn
 	if grow != nil {

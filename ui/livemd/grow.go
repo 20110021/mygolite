@@ -10,8 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// growth is the text of a line on its way from the look of one heading, or
-// of the body, to that of another: its letters grow or shrink to their size,
+// growth is the text of a line on its way from the look of one heading, of the
+// body or of code, to that of another: its letters grow or shrink to their size,
 // slide to their places, and fill in or thin out to their weight. A visual
 // line that starts with another letter than before fades out as it was, and in
 // as it is.
@@ -31,6 +31,7 @@ type growth struct {
 	from  *lineView
 	seen  spring
 	light bool
+	other bool // in another font: the letters of one fade over the other's
 	gone  []goneRunes
 	// bare says the line had no text, or has none now, and down is how far
 	// below its place a caret at its start was.
@@ -88,11 +89,18 @@ func runeX(l *text.Layout, i int) float32 {
 	return x
 }
 
-// newGrowth returns the way from old to lv where the look of the line as a
-// heading changed, or was still changing, or nil.
+// newGrowth returns the way from old to lv where the look of the line, as a
+// heading or as code, changed, or was still changing, or nil.
 func (ed *editor) newGrowth(old, lv *lineView) *growth {
 	if old.t == nil || ed.still || ed.motion().HardText || old.key.width != lv.key.width || old.key.gen != lv.key.gen ||
-		old.info.raw != lv.info.raw || old.info.code != lv.info.code || old.info.table != lv.info.table || old.key.folds || lv.key.folds {
+		old.info.raw != lv.info.raw || old.info.table != lv.info.table {
+		return nil
+	}
+	coded := old.coded() != lv.coded()
+	if !coded && (old.info.code != lv.info.code || old.key.folds || lv.key.folds) {
+		return nil
+	}
+	if coded && (old.key.pic != nil || old.key.grid != nil || lv.key.pic != nil || lv.key.grid != nil || old.opened() < 1 || lv.opened() < 1) {
 		return nil
 	}
 	var on *growth
@@ -104,12 +112,13 @@ func (ed *editor) newGrowth(old, lv *lineView) *growth {
 		}
 		on, at = t.grow, paceAfter(into, ed.motion().Settle)
 	}
-	turned := old.info.heading != lv.info.heading
+	turned := old.info.heading != lv.info.heading || coded
 	if !turned && on == nil {
 		return nil
 	}
 	a, an, ax := bodyLayout(old.t)
 	b, _, bx := bodyLayout(lv.t)
+	ax += old.left - lv.left
 	if a == nil || b == nil {
 		return nil
 	}
@@ -165,9 +174,14 @@ func (ed *editor) newGrowth(old, lv *lineView) *growth {
 	if turned {
 		w := *old
 		w.turn = nil
-		g.from, g.seen, g.light = &w, spring{x: 1}, s0.Weight < s1.Weight
+		g.from, g.seen, g.light, g.other = &w, spring{x: 1}, s0.Weight < s1.Weight, s0.Family != s1.Family
+		if g.other && on != nil && on.other && ed.look.styleOf(on.from.info).Family == s1.Family {
+			// Back to the font it still showed some of.
+			was := at.of(on.seen)
+			g.seen = spring{1 - was.x, -was.v}
+		}
 	} else {
-		g.from, g.seen, g.light = on.from, at.of(on.seen), on.light
+		g.from, g.seen, g.light, g.other = on.from, at.of(on.seen), on.light, on.other
 		for _, q := range on.gone {
 			if q.seen = at.of(q.seen); q.seen.x > 0.02 {
 				g.gone = append(g.gone, q)
@@ -422,7 +436,10 @@ func (ed *editor) drawGrown(p *ui.Painter, g *grown, x, y float32, colorAt func(
 		})
 	}
 	for j := range g.l.Lines {
-		if g.light {
+		if g.other {
+			now(j, false)
+			was(j, false)
+		} else if g.light {
 			was(j, true)
 			now(j, false)
 		} else {
