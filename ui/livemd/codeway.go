@@ -180,7 +180,7 @@ func (ed *editor) drawCodeWhole(p *ui.Painter, i int, lv *lineView, r ui.Rect) {
 	box := ui.Rect{X: r.X + ed.margin(r.W), Y: r.Y, W: ed.column(r.W)}
 	if ed.roleOf(i, lv) == codeOpening {
 		box.Y += lv.key.space + gap
-	} else if up := ed.madeRow(i - 1); up != nil && inView(up.el.Bounds()) {
+	} else if up := ed.madeRow(i - 1); up != nil && up.el.Bounds().H > 0 && up.el.Bounds().Y+up.el.Bounds().H > view.Y {
 		if role := ed.roleOf(i-1, up); role != noCode && role != codeClosing {
 			return
 		}
