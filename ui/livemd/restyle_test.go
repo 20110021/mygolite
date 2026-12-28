@@ -84,6 +84,13 @@ func TestRestylesOn(t *testing.T) {
 	at := func() float32 { return letterAt(ed, 0, 10).x }
 	ed.restartBlink()
 	x, dark := at(), ink(tt.Image())
+	tt.Type("`")
+	settle(tt)
+	ed.restartBlink()
+	most := (ink(tt.Image()) - dark) * 0.35 // of what completing it changes, in any font
+	tt.Key(0, ui.KeyBackspace)
+	settle(tt)
+	ed.restartBlink()
 	for round := range 6 {
 		if round%2 == 0 {
 			tt.Type("`")
@@ -95,8 +102,8 @@ func TestRestylesOn(t *testing.T) {
 				tt.Frame()
 			}
 			x1, dark1 := at(), ink(tt.Image())
-			if abs32(x1-x) > 4 || max(dark1-dark, dark-dark1) > dark*0.09 {
-				t.Errorf("round %d, frame %d: a letter from %v to %v, %.0f to %.0f dark", round, k, x, x1, dark, dark1)
+			if abs32(x1-x) > 4 || max(dark1-dark, dark-dark1) > most {
+				t.Errorf("round %d, frame %d: a letter from %v to %v, %.0f to %.0f dark, and at most %.0f", round, k, x, x1, dark, dark1, most)
 			}
 			x, dark = x1, dark1
 		}

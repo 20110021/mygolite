@@ -92,6 +92,7 @@ func overlap(ps []placed) (worst float32, of string) {
 // beside it: no letter is over another, on any frame, nor there at once.
 func TestCrossingLines(t *testing.T) {
 	long := strings.Repeat("海风从窗外吹进来带着一点咸味灯火在身后一盏一盏地亮起来", 8)
+	x := func(tt *ui.Tester) { tt.Type("x") }
 	words := strings.Repeat("harbour lights came on one by one behind the slow boat ", 6)
 	for _, c := range []struct {
 		name string
@@ -102,7 +103,8 @@ func TestCrossingLines(t *testing.T) {
 		{"typing", long, 3, []func(tt *ui.Tester){func(tt *ui.Tester) { tt.Type("新") }, func(tt *ui.Tester) { tt.Type("字") }, func(tt *ui.Tester) { tt.Type("来") }}},
 		{"deleting", long, 9, []func(tt *ui.Tester){func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }, func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }, func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }}},
 		{"composing", long, 3, []func(tt *ui.Tester){func(tt *ui.Tester) { tt.Compose("z", 1) }, func(tt *ui.Tester) { tt.Compose("zhuang", 6) }, func(tt *ui.Tester) { tt.Type("装") }}},
-		{"words", words, 8, []func(tt *ui.Tester){func(tt *ui.Tester) { tt.Type("x") }, func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }, func(tt *ui.Tester) { tt.Type(" ") }}},
+		// As many as take a word to another line in any font.
+		{"words", words, 8, []func(tt *ui.Tester){x, x, x, x, x, x, x, x, x, x, func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }, func(tt *ui.Tester) { tt.Type(" ") }}},
 		{"bold", long, 3, []func(tt *ui.Tester){func(tt *ui.Tester) { tt.Command("bold") }}},
 		{"a list", "- " + long, 5, []func(tt *ui.Tester){func(tt *ui.Tester) { tt.Type("新") }, func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }}},
 	} {

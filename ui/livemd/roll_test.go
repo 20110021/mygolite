@@ -70,21 +70,22 @@ func TestSentenceRolls(t *testing.T) {
 		}
 		from := ink(tt.Image())
 		c.do(tt)
-		var seen []float64
-		for k := range 24 {
-			if b := band(tt, ed, 1); b > rest*1.4 {
-				t.Errorf("%s, frame %d: the line below is %.0f dark, with what is over it, and %.0f without", c.name, k, b, rest)
-			}
-			seen = append(seen, ink(tt.Image()))
+		var seen, bands []float64
+		for range 24 {
+			seen, bands = append(seen, ink(tt.Image())), append(bands, band(tt, ed, 1))
 			tt.Frame()
 		}
 		to := seen[len(seen)-1]
+		most := max(to-from, from-to) // in any font
 		for k, v := range seen {
+			if b := bands[k]; b-rest > most*0.12 {
+				t.Errorf("%s, frame %d: the line below is %.0f dark, with what is over it, and %.0f without, on the way from %.0f to %.0f", c.name, k, b, rest, from, to)
+			}
 			was := from
 			if k > 0 {
 				was = seen[k-1]
 			}
-			if d := max(v-was, was-v); d > max(to-from, from-to)*0.32 {
+			if d := max(v-was, was-v); d > most*0.32 {
 				t.Errorf("%s, frame %d: from %.0f to %.0f dark at once, on the way from %.0f to %.0f", c.name, k, was, v, from, to)
 			}
 		}
